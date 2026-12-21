@@ -1,0 +1,99 @@
+﻿param(
+    [switch]$RunTests
+)
+
+$ErrorActionPreference = "Stop"
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+
+$RepoRoot = Split-Path -Parent $PSScriptRoot
+$SrcDir = Join-Path $RepoRoot "src"
+$ConfigDir = Join-Path $RepoRoot "config"
+$AssetsDir = Join-Path $RepoRoot "assets"
+$BuildDir = Join-Path $RepoRoot "build"
+$PayloadDir = Join-Path $BuildDir "payload"
+$DistDir = Join-Path $RepoRoot "dist"
+
+$Csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+if (-not (Test-Path $Csc)) {
+    throw ".NET Framework C# compiler not found at: $Csc"
+}
+
+$IconPath = Join-Path $AssetsDir "bootbox.ico"
+if (-not (Test-Path $IconPath)) {
+    & (Join-Path $PSScriptRoot "generate_icon.ps1") -OutputPath $IconPath
+}
+
+$ManifestPath = Join-Path $SrcDir "app.manifest"
+
+if (Test-Path $BuildDir) {
+    Remove-Item -Path $BuildDir -Recurse -Force
+}
+New-Item -ItemType Directory -Force -Path $PayloadDir | Out-Null
+New-Item -ItemType Directory -Force -Path (Join-Path $PayloadDir "installers") | Out-Null
+New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
+
+# 1. Compile BootBox.exe
+Write-Output "[1/4] Compiling BootBox.exe..."
+& $Csc /nologo /target:winexe /optimize+ `
+    "/out:$PayloadDir\BootBox.exe" `
+    "/win32icon:$IconPath" `
+    "/win32manifest:$ManifestPath" `
+    /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Runtime.Serialization.dll /r:System.Xml.dll `
+    "$SrcDir\BootBoxApp.cs"
+if ($LASTEXITCODE -ne 0) { throw "Failed to compile BootBox.exe" }
+
+# 2. Compile Uninstall.exe
+Write-Output "[2/4] Compiling Uninstall.exe..."
+& $Csc /nologo /target:winexe /optimize+ `
+    "/out:$PayloadDir\Uninstall.exe" `
+    "/win32icon:$IconPath" `
+    "/win32manifest:$ManifestPath" `
+    /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
+    "$SrcDir\Uninstaller.cs"
+if ($LASTEXITCODE -ne 0) { throw "Failed to compile Uninstall.exe" }
+
+# 3. Assemble payload archive
+Write-Output "[3/4] Packaging payload.zip..."
+Copy-Item (Join-Path $ConfigDir "apps.json") (Join-Path $PayloadDir "apps.json") -Force
+Copy-Item $IconPath (Join-Path $PayloadDir "bootbox.ico") -Force
+Copy-Item (Join-Path $RepoRoot "README.md") (Join-Path $PayloadDir "README.md") -Force
+
+$guideText = @(
+    "이 폴더(installers)는 winget을 지원하지 않는 전용 설치 파일(.exe / .msi)을 보관하는 곳입니다.",
+    "예: easyDSP 설치 파일을 넣어두면 BootBox에서 자동 실행되며, 파일이 없으면 공식 다운로드 페이지를 열어줍니다."
+) -join "`r`n"
+[System.IO.File]::WriteAllText(
+    (Join-Path $PayloadDir "installers\README_installers.txt"),
+    $guideText,
+    (New-Object System.Text.UTF8Encoding($true))
+)
+
+$ZipPath = Join-Path $BuildDir "payload.zip"
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[System.IO.Compression.ZipFile]::CreateFromDirectory($PayloadDir, $ZipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+
+# 4. Compile single-file BootBox_Setup.exe
+$SetupExe = Join-Path $DistDir "BootBox_Setup.exe"
+Write-Output "[4/4] Compiling dist\BootBox_Setup.exe..."
+& $Csc /nologo /target:winexe /optimize+ `
+    "/out:$SetupExe" `
+    "/win32icon:$IconPath" `
+    "/win32manifest:$ManifestPath" `
+    "/resource:$ZipPath,BootBox.Payload.zip" `
+    /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll `
+    "$SrcDir\Installer.cs"
+if ($LASTEXITCODE -ne 0) { throw "Failed to compile BootBox_Setup.exe" }
+
+Write-Output "Build complete: $SetupExe ($((Get-Item $SetupExe).Length) bytes)"
+
+if ($RunTests) {
+    Write-Output "Running end-to-end verification..."
+    $verifyDir = Join-Path $BuildDir "verify-install"
+    $p1 = Start-Process -FilePath $SetupExe -ArgumentList "--test-install `"$verifyDir`"" -Wait -PassThru
+    if ($p1.ExitCode -ne 0) { throw "Installer --test-install failed with code $($p1.ExitCode)" }
+
+    $stOut = Join-Path $BuildDir "selftest.txt"
+    $p2 = Start-Process -FilePath (Join-Path $verifyDir "BootBox.exe") -ArgumentList "--selftest --selftest-out `"$stOut`"" -Wait -PassThru
+    if ($p2.ExitCode -ne 0) { throw "BootBox.exe --selftest failed with code $($p2.ExitCode)" }
+    Write-Output ([System.IO.File]::ReadAllText($stOut, [System.Text.Encoding]::UTF8))
+}

@@ -1,0 +1,12 @@
+# Build artifacts & temporary files
+build/
+logs/
+*.zip
+*.log
+.vs/
+*.user
+
+# Local manual installers (keep folder guide only)
+installers/*.exe
+installers/*.msi
+installers/*.zip
