@@ -275,6 +275,14 @@ namespace BootBox
     }
 
     [DataContract]
+    public class InstallSessionState
+    {
+        [DataMember(Name = "startedAt")] public string StartedAt;
+        [DataMember(Name = "inProgress")] public bool InProgress;
+        [DataMember(Name = "pendingIds")] public string[] PendingIds;
+    }
+
+    [DataContract]
     public class AppItem
     {
         [DataMember(Name = "id")] public string Id;
@@ -1162,7 +1170,24 @@ namespace BootBox
         [DllImport("user32.dll")]
         private static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
 
+        [DllImport("kernel32.dll", SetLastError = false)]
+        private static extern uint SetThreadExecutionState(uint esFlags);
+
         private const int SW_RESTORE = 9;
+        private const uint ES_CONTINUOUS = 0x80000000;
+        private const uint ES_SYSTEM_REQUIRED = 0x00000001;
+
+        public static void PreventSystemSleep()
+        {
+            try { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED); }
+            catch { }
+        }
+
+        public static void AllowSystemSleep()
+        {
+            try { SetThreadExecutionState(ES_CONTINUOUS); }
+            catch { }
+        }
 
         public static void ApplyDarkTitleBar(Window window, int bgrCaptionColor)
         {
@@ -1212,6 +1237,7 @@ namespace BootBox
         private readonly string _installersDir;
         private readonly string _logsDir;
         private readonly string _currentLogFile;
+        private readonly string _sessionStatePath;
         private readonly bool _dryRun;
 
         public Window Window { get; private set; }
@@ -1222,11 +1248,27 @@ namespace BootBox
 
         private string _selectedCategoryKey = "__ALL__";
         private string _supportFilter = "ALL";
+        private bool _onlyMissingFilter;
         private string _searchQuery = "";
         private volatile bool _isInstalling;
         private volatile bool _cancelRequested;
+        private volatile bool _forceKillRequested;
+        private volatile bool _closingConfirmed;
+        private readonly object _procLock = new object();
+        private Process _activeChildProcess;
         private bool _logVisible;
+        private bool _sidebarCollapsed;
+        private double _sidebarExpandedWidth = 252.0;
+        private bool _updatingMasterCheck;
+        private List<string> _resumeCandidateIds = new List<string>();
+        private string _resumeSavedTimestamp = "";
 
+        private ColumnDefinition _colSidebar;
+        private ColumnDefinition _colSplitter;
+        private Border _sidebarBorder;
+        private GridSplitter _sidebarSplitter;
+        private Button _btnCollapseSidebar;
+        private Button _btnExpandSidebar;
         private ItemsControl _navList;
         private ItemsControl _cardList;
         private Button _btnLangMain;
@@ -1239,6 +1281,13 @@ namespace BootBox
         private Button _btnFilterWinget;
         private Button _btnFilterManual;
         private Button _btnFilterPkgExt;
+        private Button _btnFilterOnlyMissing;
+        private Border _resumeBanner;
+        private TextBlock _lblResumePrompt;
+        private Button _btnResumeRun;
+        private Button _btnResumeSelect;
+        private Button _btnResumeDismiss;
+        private CheckBox _chkMasterSelect;
         private TextBlock _lblEmptyFilterState;
         private TextBlock _lblStatus;
         private int _lastScanInstalled = -1;
@@ -1250,9 +1299,6 @@ namespace BootBox
         private TextBlock _lblProgressPct;
         private Button _btnStart;
         private Button _btnCancel;
-        private Button _btnSelectAll;
-        private Button _btnUnselectAll;
-        private Button _btnSelectMissing;
         private Button _btnRefresh;
         private Button _btnInstallers;
         private Button _btnEditJson;
@@ -1456,6 +1502,64 @@ namespace BootBox
       </Setter>
     </Style>
 
+    <!-- Mail-System Style Single Tri-State Master Select CheckBox -->
+    <Style x:Key='MasterTriCheckBox' TargetType='CheckBox'>
+      <Setter Property='Cursor' Value='Hand'/>
+      <Setter Property='IsThreeState' Value='False'/>
+      <Setter Property='VerticalAlignment' Value='Center'/>
+      <Setter Property='Template'>
+        <Setter.Value>
+          <ControlTemplate TargetType='CheckBox'>
+            <Border x:Name='chkBox'
+                    Width='20' Height='20'
+                    CornerRadius='5'
+                    Background='#24262C'
+                    BorderBrush='#5A5E6B'
+                    BorderThickness='1.5'
+                    VerticalAlignment='Center'>
+              <Grid>
+                <Path x:Name='chkMark'
+                      Data='M 4,10 L 8,14 L 15,6'
+                      Stroke='#171717'
+                      StrokeThickness='2.3'
+                      StrokeStartLineCap='Round'
+                      StrokeEndLineCap='Round'
+                      StrokeLineJoin='Round'
+                      Visibility='Collapsed'/>
+                <Path x:Name='indetMark'
+                      Data='M 4.5,10 L 14.5,10'
+                      Stroke='#171717'
+                      StrokeThickness='2.4'
+                      StrokeStartLineCap='Round'
+                      StrokeEndLineCap='Round'
+                      Visibility='Collapsed'/>
+              </Grid>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property='IsChecked' Value='True'>
+                <Setter TargetName='chkBox' Property='Background' Value='#E5E5E5'/>
+                <Setter TargetName='chkBox' Property='BorderBrush' Value='#F5F5F5'/>
+                <Setter TargetName='chkMark' Property='Visibility' Value='Visible'/>
+                <Setter TargetName='indetMark' Property='Visibility' Value='Collapsed'/>
+              </Trigger>
+              <Trigger Property='IsChecked' Value='{x:Null}'>
+                <Setter TargetName='chkBox' Property='Background' Value='#E5E5E5'/>
+                <Setter TargetName='chkBox' Property='BorderBrush' Value='#F5F5F5'/>
+                <Setter TargetName='chkMark' Property='Visibility' Value='Collapsed'/>
+                <Setter TargetName='indetMark' Property='Visibility' Value='Visible'/>
+              </Trigger>
+              <Trigger Property='IsMouseOver' Value='True'>
+                <Setter TargetName='chkBox' Property='BorderBrush' Value='#B0B4BE'/>
+              </Trigger>
+              <Trigger Property='IsEnabled' Value='False'>
+                <Setter TargetName='chkBox' Property='Opacity' Value='0.42'/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
     <!-- App Card CheckBox (ORCA Surface #34363E / Monochrome Checkmark) -->
     <Style x:Key='AppCardCheckBox' TargetType='CheckBox'>
       <Setter Property='Cursor' Value='Hand'/>
@@ -1547,12 +1651,13 @@ namespace BootBox
 
   <Grid>
     <Grid.ColumnDefinitions>
-      <ColumnDefinition Width='252'/>
+      <ColumnDefinition x:Name='ColSidebar' Width='252' MinWidth='190' MaxWidth='380'/>
+      <ColumnDefinition x:Name='ColSplitter' Width='4'/>
       <ColumnDefinition Width='*'/>
     </Grid.ColumnDefinitions>
 
-    <!-- LEFT SIDEBAR (ORCA #2A2A2A) -->
-    <Border Grid.Column='0' Background='#2A2A2A' BorderBrush='#3D3D3D' BorderThickness='0,0,1,0'>
+    <!-- LEFT SIDEBAR (ORCA #2A2A2A, Collapsible + Resizable) -->
+    <Border x:Name='SidebarBorder' Grid.Column='0' Background='#2A2A2A' BorderBrush='#3D3D3D' BorderThickness='0,0,1,0'>
       <Grid Margin='14,18,14,16'>
         <Grid.RowDefinitions>
           <RowDefinition Height='Auto'/>
@@ -1561,7 +1666,7 @@ namespace BootBox
           <RowDefinition Height='Auto'/>
         </Grid.RowDefinitions>
 
-        <!-- Brand Logo + Live KO/EN Toggle -->
+        <!-- Brand Logo + Collapse Sidebar Button -->
         <Grid Grid.Row='0' Margin='2,0,0,18'>
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width='Auto'/>
@@ -1578,11 +1683,11 @@ namespace BootBox
             <Path Data='M 18,9 L 18,21 M 13,16 L 18,21 L 23,16 M 10,21 L 10,26 L 26,26 L 26,21'
                   Stroke='#F2F2F2' StrokeThickness='2.2' StrokeStartLineCap='Round' StrokeEndLineCap='Round' StrokeLineJoin='Round'/>
           </Border>
-          <StackPanel Grid.Column='1' VerticalAlignment='Center'>
-            <TextBlock Text='BootBox' FontSize='16.5' FontWeight='Bold' Foreground='#F5F5F5'/>
-            <TextBlock Text='Dev Setup' FontSize='11' Foreground='#8E8E8E' Margin='0,1,0,0'/>
+          <StackPanel Grid.Column='1' VerticalAlignment='Center' Margin='0,0,6,0'>
+            <TextBlock Text='BootBox' FontSize='16.5' FontWeight='Bold' Foreground='#F5F5F5' TextTrimming='CharacterEllipsis'/>
+            <TextBlock Text='Dev Setup' FontSize='11' Foreground='#8E8E8E' Margin='0,1,0,0' TextTrimming='CharacterEllipsis'/>
           </StackPanel>
-          <Button x:Name='BtnLangMain' Grid.Column='2' Style='{StaticResource SubtleBtn}' Content='KO | EN' Padding='8,4' FontSize='11' VerticalAlignment='Center'/>
+          <Button x:Name='BtnCollapseSidebar' Grid.Column='2' Style='{StaticResource SubtleBtn}' Content='◧' FontSize='13' Padding='8,4' VerticalAlignment='Center'/>
         </Grid>
 
         <!-- Category Navigation (ORCA #3C3C3C Selected Item) -->
@@ -1650,9 +1755,15 @@ namespace BootBox
       </Grid>
     </Border>
 
+    <!-- DRAG RESIZE SPLITTER -->
+    <GridSplitter x:Name='SidebarSplitter' Grid.Column='1' Width='4'
+                  HorizontalAlignment='Stretch' VerticalAlignment='Stretch'
+                  Background='#292C33' Cursor='SizeWE' ShowsPreview='False'/>
+
     <!-- RIGHT MAIN CONTENT (ORCA #292C33) -->
-    <Grid Grid.Column='1' Background='#292C33'>
+    <Grid Grid.Column='2' Background='#292C33'>
       <Grid.RowDefinitions>
+        <RowDefinition Height='Auto'/>
         <RowDefinition Height='Auto'/>
         <RowDefinition Height='Auto'/>
         <RowDefinition Height='Auto'/>
@@ -1661,54 +1772,72 @@ namespace BootBox
         <RowDefinition Height='Auto'/>
       </Grid.RowDefinitions>
 
-      <!-- Row 0: Search & Quick Filter Bar -->
+      <!-- Row 0: Expand Sidebar Button (when collapsed) + Search Input + Language Selector -->
       <Border Grid.Row='0' Padding='22,16,22,10' Background='#292C33'>
         <Grid>
           <Grid.ColumnDefinitions>
+            <ColumnDefinition Width='Auto'/>
             <ColumnDefinition Width='*'/>
             <ColumnDefinition Width='Auto'/>
           </Grid.ColumnDefinitions>
 
+          <Button x:Name='BtnExpandSidebar' Grid.Column='0' Style='{StaticResource SubtleBtn}' Content='◧' FontSize='13.5' Height='36' Padding='11,0' Margin='0,0,10,0' Visibility='Collapsed'/>
+
           <!-- Rounded Search Input (ORCA #343434) -->
-          <Border Grid.Column='0' Background='#34363E' BorderBrush='#474B56' BorderThickness='1' CornerRadius='8' Padding='11,0' Height='36' Margin='0,0,12,0'>
+          <Border Grid.Column='1' Background='#34363E' BorderBrush='#474B56' BorderThickness='1' CornerRadius='8' Padding='11,0' Height='36'>
             <Grid VerticalAlignment='Center'>
               <TextBlock x:Name='LblSearchPlaceholder' Text='🔍  프로그램, CLI, 패키지 검색...' Foreground='#8E929E' FontSize='12.5' VerticalAlignment='Center' IsHitTestVisible='False'/>
               <TextBox x:Name='TxtSearch' Background='Transparent' Foreground='#F2F2F2' CaretBrush='#E5E5E5' BorderThickness='0' FontSize='12.5' VerticalAlignment='Center'/>
             </Grid>
           </Border>
 
-          <!-- Quick Selection Buttons -->
-          <StackPanel Grid.Column='1' Orientation='Horizontal' VerticalAlignment='Center'>
-            <Button x:Name='BtnSelectAll' Style='{StaticResource SubtleBtn}' Content='전체 선택' Margin='0,0,6,0'/>
-            <Button x:Name='BtnUnselectAll' Style='{StaticResource SubtleBtn}' Content='전체 해제' Margin='0,0,6,0'/>
-            <Button x:Name='BtnSelectMissing' Style='{StaticResource SubtleBtn}' Content='미설치만 선택'/>
-          </StackPanel>
+          <Button x:Name='BtnLangMain' Grid.Column='2' Style='{StaticResource SubtleBtn}' Content='🌐 한국어 ▾' Height='36' Padding='12,0' FontSize='12' Margin='10,0,0,0' VerticalAlignment='Center'/>
         </Grid>
       </Border>
 
-      <!-- Row 1: winget Support Classification Filter Chips -->
+      <!-- Row 1: winget Support Classification Filter Chips + Missing-Only View Filter -->
       <Border Grid.Row='1' Padding='22,0,22,10' Background='#292C33'>
-        <StackPanel Orientation='Horizontal' VerticalAlignment='Center'>
+        <WrapPanel Orientation='Horizontal' VerticalAlignment='Center'>
           <TextBlock x:Name='LblFilterCaption' Text='지원 분류:' FontSize='11.5' FontWeight='SemiBold' Foreground='#969AA6' VerticalAlignment='Center' Margin='2,0,10,0'/>
           <Button x:Name='BtnFilterAll' Style='{StaticResource FilterChipBtn}' Content='전체 (0)'/>
           <Button x:Name='BtnFilterWinget' Style='{StaticResource FilterChipBtn}' Content='✓ winget 지원 (0)'/>
           <Button x:Name='BtnFilterManual' Style='{StaticResource FilterChipBtn}' Content='⚠ winget 미지원 · 수동/웹 (0)'/>
-          <Button x:Name='BtnFilterPkgExt' Style='{StaticResource FilterChipBtn}' Content='패키지 · 확장 자동 (0)' Margin='0'/>
-        </StackPanel>
+          <Button x:Name='BtnFilterPkgExt' Style='{StaticResource FilterChipBtn}' Content='패키지 · 확장 자동 (0)'/>
+          <Border Width='1' Height='16' Background='#454852' Margin='4,0,11,0' VerticalAlignment='Center'/>
+          <Button x:Name='BtnFilterOnlyMissing' Style='{StaticResource FilterChipBtn}' Content='미설치만 보기 (0)' Margin='0'/>
+        </WrapPanel>
       </Border>
 
-      <!-- Row 2: Meta Bar right above list box -->
-      <Grid Grid.Row='2' Margin='24,0,24,8'>
+      <!-- Row 2: Optional User-Choice Interrupted Session Resume Banner (Hidden unless unfinished session exists) -->
+      <Border x:Name='ResumeBanner' Grid.Row='2' Visibility='Collapsed' Margin='22,0,22,10' Background='#363126' BorderBrush='#685534' BorderThickness='1' CornerRadius='9' Padding='14,9'>
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width='*'/>
+            <ColumnDefinition Width='Auto'/>
+          </Grid.ColumnDefinitions>
+          <TextBlock x:Name='LblResumePrompt' Grid.Column='0' Text='이전 설치 작업 중 미완료 항목이 있습니다.' FontSize='12' FontWeight='Medium' Foreground='#FDE68A' VerticalAlignment='Center' TextWrapping='Wrap' Margin='0,0,12,0'/>
+          <StackPanel Grid.Column='1' Orientation='Horizontal' VerticalAlignment='Center'>
+            <Button x:Name='BtnResumeRun' Style='{StaticResource PrimaryBtn}' Content='이어서 설치' FontSize='11.8' Padding='12,5' Margin='0,0,6,0'/>
+            <Button x:Name='BtnResumeSelect' Style='{StaticResource SubtleBtn}' Content='항목만 체크' FontSize='11.8' Padding='10,5' Margin='0,0,6,0'/>
+            <Button x:Name='BtnResumeDismiss' Style='{StaticResource SubtleBtn}' Content='무시' FontSize='11.8' Padding='10,5'/>
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!-- Row 3: Mail-System Style Master Checkbox + Meta Bar right above list box (36px left aligns with card checkboxes) -->
+      <Grid Grid.Row='3' Margin='36,0,24,8'>
         <Grid.ColumnDefinitions>
+          <ColumnDefinition Width='Auto'/>
           <ColumnDefinition Width='*'/>
           <ColumnDefinition Width='Auto'/>
         </Grid.ColumnDefinitions>
-        <TextBlock x:Name='LblStatus' Grid.Column='0' Text='설치할 항목을 확인한 뒤 하단의 [선택 항목 설치 시작]을 클릭하세요.' FontSize='12.2' Foreground='#B0B4BE' VerticalAlignment='Center' TextTrimming='CharacterEllipsis'/>
-        <TextBlock x:Name='LblSelectedCount' Grid.Column='1' Text='선택됨: 0 / 0개' FontSize='12.5' FontWeight='SemiBold' Foreground='#EAEAEA' VerticalAlignment='Center' Margin='12,0,0,0'/>
+        <CheckBox x:Name='ChkMasterSelect' Grid.Column='0' Style='{StaticResource MasterTriCheckBox}' Margin='0,0,14,0'/>
+        <TextBlock x:Name='LblStatus' Grid.Column='1' Text='설치할 항목을 확인한 뒤 하단의 [선택 항목 설치 시작]을 클릭하세요.' FontSize='12.2' Foreground='#B0B4BE' VerticalAlignment='Center' TextTrimming='CharacterEllipsis'/>
+        <TextBlock x:Name='LblSelectedCount' Grid.Column='2' Text='선택됨: 0 / 0개' FontSize='12.5' FontWeight='SemiBold' Foreground='#EAEAEA' VerticalAlignment='Center' Margin='12,0,0,0'/>
       </Grid>
 
-      <!-- Row 3: Modern Card List -->
-      <Grid Grid.Row='3'>
+      <!-- Row 4: Modern Card List -->
+      <Grid Grid.Row='4'>
         <ScrollViewer VerticalScrollBarVisibility='Auto' Padding='22,0,18,8'>
           <ItemsControl x:Name='CardList'>
             <ItemsControl.ItemTemplate>
@@ -1728,13 +1857,13 @@ namespace BootBox
                    IsHitTestVisible='False'/>
       </Grid>
 
-      <!-- Row 4: Collapsible Log Drawer (ORCA Right Panel #171717) -->
-      <Border x:Name='LogContainer' Grid.Row='4' Visibility='Collapsed' Height='150' Margin='22,4,22,8' Background='#171717' BorderBrush='#3D3D3D' BorderThickness='1' CornerRadius='8' Padding='8'>
+      <!-- Row 5: Collapsible Log Drawer (ORCA Right Panel #171717) -->
+      <Border x:Name='LogContainer' Grid.Row='5' Visibility='Collapsed' Height='150' Margin='22,4,22,8' Background='#171717' BorderBrush='#3D3D3D' BorderThickness='1' CornerRadius='8' Padding='8'>
         <TextBox x:Name='TxtLog' Background='Transparent' Foreground='#D4D4D8' BorderThickness='0' FontFamily='Consolas' FontSize='11.5' IsReadOnly='True' TextWrapping='NoWrap' VerticalScrollBarVisibility='Auto' HorizontalScrollBarVisibility='Auto'/>
       </Border>
 
-      <!-- Row 5: Sleek Action Footer (ORCA #2A2A2A) -->
-      <Border Grid.Row='5' Background='#2A2A2A' BorderBrush='#3D3D3D' BorderThickness='0,1,0,0' Padding='22,13'>
+      <!-- Row 6: Sleek Action Footer (ORCA #2A2A2A) -->
+      <Border Grid.Row='6' Background='#2A2A2A' BorderBrush='#3D3D3D' BorderThickness='0,1,0,0' Padding='22,13'>
         <Grid>
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width='*'/>
@@ -1832,6 +1961,7 @@ namespace BootBox
 
             SecurityValidator.EnsureNotReparsePoint(_appsJsonPath);
             _currentLogFile = Path.Combine(_logsDir, "install_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".log");
+            _sessionStatePath = Path.Combine(_logsDir, "last_session.json");
 
             BuildWindow();
             LoadAppsJson();
@@ -1901,6 +2031,12 @@ namespace BootBox
                 NativeDwm.ApplyDarkTitleBar(Window, 0x002A2A2A);
             };
 
+            _colSidebar = (ColumnDefinition)Window.FindName("ColSidebar");
+            _colSplitter = (ColumnDefinition)Window.FindName("ColSplitter");
+            _sidebarBorder = (Border)Window.FindName("SidebarBorder");
+            _sidebarSplitter = (GridSplitter)Window.FindName("SidebarSplitter");
+            _btnCollapseSidebar = (Button)Window.FindName("BtnCollapseSidebar");
+            _btnExpandSidebar = (Button)Window.FindName("BtnExpandSidebar");
             _navList = (ItemsControl)Window.FindName("NavList");
             _cardList = (ItemsControl)Window.FindName("CardList");
             _btnLangMain = (Button)Window.FindName("BtnLangMain");
@@ -1913,6 +2049,13 @@ namespace BootBox
             _btnFilterWinget = (Button)Window.FindName("BtnFilterWinget");
             _btnFilterManual = (Button)Window.FindName("BtnFilterManual");
             _btnFilterPkgExt = (Button)Window.FindName("BtnFilterPkgExt");
+            _btnFilterOnlyMissing = (Button)Window.FindName("BtnFilterOnlyMissing");
+            _resumeBanner = (Border)Window.FindName("ResumeBanner");
+            _lblResumePrompt = (TextBlock)Window.FindName("LblResumePrompt");
+            _btnResumeRun = (Button)Window.FindName("BtnResumeRun");
+            _btnResumeSelect = (Button)Window.FindName("BtnResumeSelect");
+            _btnResumeDismiss = (Button)Window.FindName("BtnResumeDismiss");
+            _chkMasterSelect = (CheckBox)Window.FindName("ChkMasterSelect");
             _lblEmptyFilterState = (TextBlock)Window.FindName("LblEmptyFilterState");
             _lblStatus = (TextBlock)Window.FindName("LblStatus");
             _lblSelectedCount = (TextBlock)Window.FindName("LblSelectedCount");
@@ -1923,9 +2066,6 @@ namespace BootBox
             _lblProgressPct = (TextBlock)Window.FindName("LblProgressPct");
             _btnStart = (Button)Window.FindName("BtnStart");
             _btnCancel = (Button)Window.FindName("BtnCancel");
-            _btnSelectAll = (Button)Window.FindName("BtnSelectAll");
-            _btnUnselectAll = (Button)Window.FindName("BtnUnselectAll");
-            _btnSelectMissing = (Button)Window.FindName("BtnSelectMissing");
             _btnRefresh = (Button)Window.FindName("BtnRefresh");
             _btnInstallers = (Button)Window.FindName("BtnInstallers");
             _btnEditJson = (Button)Window.FindName("BtnEditJson");
@@ -1967,33 +2107,50 @@ namespace BootBox
                 delegate(bool selectEn) { ToggleLanguage(selectEn, true); }
             );
 
+            _btnCollapseSidebar.Click += delegate { SetSidebarCollapsed(true); };
+            _btnExpandSidebar.Click += delegate { SetSidebarCollapsed(false); };
+
             _btnFilterAll.Click += delegate { SetSupportFilter("ALL"); };
             _btnFilterWinget.Click += delegate { SetSupportFilter("WINGET"); };
             _btnFilterManual.Click += delegate { SetSupportFilter("NON_WINGET"); };
             _btnFilterPkgExt.Click += delegate { SetSupportFilter("PKG_EXT"); };
+            _btnFilterOnlyMissing.Click += delegate { SetOnlyMissingFilter(!_onlyMissingFilter); };
 
-            _btnSelectAll.Click += delegate
+            _chkMasterSelect.Click += delegate
             {
-                if (_isInstalling) return;
-                foreach (AppCardModel c in _visibleCards) c.IsChecked = true;
-                UpdateSelectedCount();
-            };
-            _btnUnselectAll.Click += delegate
-            {
-                if (_isInstalling) return;
-                foreach (AppCardModel c in _visibleCards) c.IsChecked = false;
-                UpdateSelectedCount();
-            };
-            _btnSelectMissing.Click += delegate
-            {
-                if (_isInstalling) return;
-                ScanInstalledStatus();
-                foreach (AppCardModel c in _allCards)
+                if (_isInstalling || _updatingMasterCheck) return;
+                bool shouldCheckAll = !AreAllVisibleCardsChecked();
+                foreach (AppCardModel c in _visibleCards)
                 {
-                    c.IsChecked = !c.IsInstalled;
+                    c.IsChecked = shouldCheckAll;
                 }
                 UpdateSelectedCount();
             };
+
+            _btnResumeRun.Click += delegate
+            {
+                if (_isInstalling) return;
+                ApplyResumeCandidateSelection();
+                _resumeBanner.Visibility = Visibility.Collapsed;
+                OnStartInstallClick(_btnResumeRun, new RoutedEventArgs());
+            };
+            _btnResumeSelect.Click += delegate
+            {
+                if (_isInstalling) return;
+                ApplyResumeCandidateSelection();
+                _resumeBanner.Visibility = Visibility.Collapsed;
+                _lblStatus.Text = AppLang.T(
+                    "이전 미완료 항목만 체크되었습니다. 확인 후 [선택 항목 설치 시작]을 클릭하세요.",
+                    "Selected unfinished items from previous session. Review and click [Install Selected]."
+                );
+            };
+            _btnResumeDismiss.Click += delegate
+            {
+                ClearSessionCheckpointFile();
+                _resumeCandidateIds.Clear();
+                _resumeBanner.Visibility = Visibility.Collapsed;
+            };
+
             _btnRefresh.Click += delegate
             {
                 if (!_isInstalling) ScanInstalledStatus();
@@ -2014,20 +2171,10 @@ namespace BootBox
                 _logContainer.Visibility = _logVisible ? Visibility.Visible : Visibility.Collapsed;
                 UpdateToggleLogButtonLabel();
             };
-            _btnCancel.Click += delegate
-            {
-                if (_isInstalling)
-                {
-                    _cancelRequested = true;
-                    _btnCancel.IsEnabled = false;
-                    AppendLog(AppLang.T(
-                        ">>> 사용자 중단 요청 접수: 현재 항목 완료 후 중단합니다...",
-                        ">>> Cancel requested: stopping after current item finishes..."
-                    ));
-                    _lblStatus.Text = AppLang.T("현재 항목 완료 후 중단 대기 중...", "Stopping after current item finishes...");
-                }
-            };
+            _btnCancel.Click += OnCancelInstallClick;
             _btnStart.Click += OnStartInstallClick;
+
+            Window.Closing += OnWindowClosing;
 
             Window.Loaded += delegate
             {
@@ -2036,7 +2183,299 @@ namespace BootBox
                     "BootBox loaded " + _allCards.Count + " catalog items."
                 ));
                 ScanInstalledStatus();
+                CheckPendingResumeSession();
             };
+        }
+
+        public void SetSidebarCollapsed(bool collapsed)
+        {
+            if (_colSidebar == null || _sidebarBorder == null) return;
+            if (collapsed)
+            {
+                if (!_sidebarCollapsed && _colSidebar.ActualWidth >= 190)
+                {
+                    _sidebarExpandedWidth = _colSidebar.ActualWidth;
+                }
+                _sidebarCollapsed = true;
+                _colSidebar.MinWidth = 0;
+                _colSidebar.MaxWidth = 0;
+                _colSidebar.Width = new GridLength(0);
+                _colSplitter.Width = new GridLength(0);
+                _sidebarBorder.Visibility = Visibility.Collapsed;
+                _sidebarSplitter.Visibility = Visibility.Collapsed;
+                _btnExpandSidebar.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                _sidebarCollapsed = false;
+                _sidebarBorder.Visibility = Visibility.Visible;
+                _sidebarSplitter.Visibility = Visibility.Visible;
+                _colSidebar.MinWidth = 190;
+                _colSidebar.MaxWidth = 380;
+                _colSidebar.Width = new GridLength(_sidebarExpandedWidth, GridUnitType.Pixel);
+                _colSplitter.Width = new GridLength(4);
+                _btnExpandSidebar.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        public void SetOnlyMissingFilter(bool onlyMissing)
+        {
+            _onlyMissingFilter = onlyMissing;
+            ApplyFilter();
+        }
+
+        private bool AreAllVisibleCardsChecked()
+        {
+            if (_visibleCards.Count == 0) return false;
+            foreach (AppCardModel c in _visibleCards)
+            {
+                if (!c.IsChecked) return false;
+            }
+            return true;
+        }
+
+        private void SyncMasterCheckboxState()
+        {
+            if (_chkMasterSelect == null) return;
+            _updatingMasterCheck = true;
+            try
+            {
+                int totalVis = _visibleCards.Count;
+                _chkMasterSelect.IsEnabled = !_isInstalling && totalVis > 0;
+                if (totalVis == 0)
+                {
+                    _chkMasterSelect.IsChecked = false;
+                    return;
+                }
+
+                int checkedVis = 0;
+                foreach (AppCardModel c in _visibleCards)
+                {
+                    if (c.IsChecked) checkedVis++;
+                }
+
+                if (checkedVis == 0) _chkMasterSelect.IsChecked = false;
+                else if (checkedVis == totalVis) _chkMasterSelect.IsChecked = true;
+                else _chkMasterSelect.IsChecked = null; // 부분 선택 (가로줄 표시)
+            }
+            finally
+            {
+                _updatingMasterCheck = false;
+            }
+        }
+
+        private void OnCancelInstallClick(object sender, RoutedEventArgs e)
+        {
+            if (!_isInstalling) return;
+
+            if (!_cancelRequested)
+            {
+                _cancelRequested = true;
+                _btnCancel.Content = AppLang.T("강제 중단", "Force Stop");
+                AppendLog(AppLang.T(
+                    ">>> 안전 중단 예약됨: 현재 설치 중인 항목이 끝나면 중단하고 남은 항목을 저장합니다. (멈춘 경우 [강제 중단] 클릭)",
+                    ">>> Safe stop scheduled: stopping after current item finishes and saving progress. (Click [Force Stop] if frozen)"
+                ));
+                _lblStatus.Text = AppLang.T(
+                    "현재 항목 완료 후 안전 중단 대기 중... (멈춘 경우 [강제 중단] 클릭)",
+                    "Waiting for current item to finish safely... (Click [Force Stop] if frozen)"
+                );
+                return;
+            }
+
+            if (!_forceKillRequested)
+            {
+                MessageBoxResult ans = MessageBox.Show(
+                    Window,
+                    AppLang.T(
+                        "현재 실행 중인 하위 설치 프로세스를 즉시 강제 종료하시겠습니까?\n\n• 네트워크 먹통 등 응답이 멈춘 경우에만 권장합니다.\n• 미완료된 항목은 자동으로 저장되어 다음에 이어서 설치할 수 있습니다.",
+                        "Force-terminate the currently running installer process immediately?\n\n• Recommended only if the installer appears frozen.\n• Remaining items are saved so you can resume later."
+                    ),
+                    AppLang.T("강제 중단 확인", "Confirm Force Stop"),
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning
+                );
+                if (ans == MessageBoxResult.Yes)
+                {
+                    _forceKillRequested = true;
+                    _btnCancel.IsEnabled = false;
+                    AppendLog(AppLang.T(">>> 사용자 요청으로 현재 하위 프로세스를 강제 종료합니다...", ">>> Force-terminating active child installer process..."));
+                    _lblStatus.Text = AppLang.T("강제 중단 처리 중...", "Force-stopping active process...");
+                    KillActiveChildProcess();
+                }
+            }
+        }
+
+        private void OnWindowClosing(object sender, CancelEventArgs e)
+        {
+            if (!_isInstalling) return;
+
+            MessageBoxResult ans = MessageBox.Show(
+                Window,
+                AppLang.T(
+                    "현재 프로그램 자동 설치가 진행 중입니다.\n남은 작업 상태를 자동 저장하고 BootBox를 종료하시겠습니까?",
+                    "Installation is currently in progress.\nSave remaining items for later resume and close BootBox?"
+                ),
+                AppLang.T("설치 진행 중 종료 확인", "Installation In Progress"),
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning
+            );
+            if (ans != MessageBoxResult.Yes)
+            {
+                e.Cancel = true;
+                return;
+            }
+
+            _closingConfirmed = true;
+            _cancelRequested = true;
+            _forceKillRequested = true;
+            KillActiveChildProcess();
+        }
+
+        private void KillActiveChildProcess()
+        {
+            lock (_procLock)
+            {
+                if (_activeChildProcess != null)
+                {
+                    try
+                    {
+                        if (!_activeChildProcess.HasExited)
+                        {
+                            _activeChildProcess.Kill();
+                        }
+                    }
+                    catch { }
+                }
+            }
+        }
+
+        internal void SaveSessionCheckpointToPath(string path, string startedAt, bool inProgress, IEnumerable<string> pendingIds)
+        {
+            try
+            {
+                string dir = Path.GetDirectoryName(path);
+                if (!string.IsNullOrEmpty(dir) && SecurityValidator.IsReparsePoint(dir)) return;
+                if (File.Exists(path) && SecurityValidator.IsReparsePoint(path)) return;
+
+                List<string> cleanIds = new List<string>();
+                if (pendingIds != null)
+                {
+                    foreach (string id in pendingIds)
+                    {
+                        if (!string.IsNullOrWhiteSpace(id) && SecurityValidator.IsSafePackageId(id))
+                        {
+                            cleanIds.Add(id);
+                        }
+                    }
+                }
+
+                InstallSessionState state = new InstallSessionState
+                {
+                    StartedAt = startedAt ?? DateTime.Now.ToString("yyyy-MM-dd HH:mm"),
+                    InProgress = inProgress,
+                    PendingIds = cleanIds.ToArray()
+                };
+
+                using (MemoryStream ms = new MemoryStream())
+                {
+                    DataContractJsonSerializer ser = new DataContractJsonSerializer(typeof(InstallSessionState));
+                    ser.WriteObject(ms, state);
+                    File.WriteAllBytes(path, ms.ToArray());
+                }
+            }
+            catch { }
+        }
+
+        internal static InstallSessionState ReadSessionCheckpointFromPath(string path)
+        {
+            try
+            {
+                if (string.IsNullOrWhiteSpace(path) || !File.Exists(path)) return null;
+                if (SecurityValidator.IsReparsePoint(path)) return null;
+                byte[] bytes = File.ReadAllBytes(path);
+                using (MemoryStream ms = new MemoryStream(bytes))
+                {
+                    DataContractJsonSerializer ser = new DataContractJsonSerializer(typeof(InstallSessionState));
+                    return (InstallSessionState)ser.ReadObject(ms);
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private void ClearSessionCheckpointFile()
+        {
+            try
+            {
+                if (File.Exists(_sessionStatePath) && !SecurityValidator.IsReparsePoint(_sessionStatePath))
+                {
+                    File.Delete(_sessionStatePath);
+                }
+            }
+            catch { }
+        }
+
+        private void CheckPendingResumeSession()
+        {
+            _resumeCandidateIds.Clear();
+            _resumeSavedTimestamp = "";
+
+            InstallSessionState state = ReadSessionCheckpointFromPath(_sessionStatePath);
+            if (state == null || state.PendingIds == null || state.PendingIds.Length == 0)
+            {
+                if (_resumeBanner != null) _resumeBanner.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            HashSet<string> pendingSet = new HashSet<string>(state.PendingIds, StringComparer.OrdinalIgnoreCase);
+            foreach (AppCardModel card in _allCards)
+            {
+                if (!string.IsNullOrWhiteSpace(card.Item.Id) &&
+                    pendingSet.Contains(card.Item.Id) &&
+                    !card.IsInstalled)
+                {
+                    _resumeCandidateIds.Add(card.Item.Id);
+                }
+            }
+
+            if (_resumeCandidateIds.Count == 0)
+            {
+                ClearSessionCheckpointFile();
+                if (_resumeBanner != null) _resumeBanner.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            _resumeSavedTimestamp = state.StartedAt ?? "";
+            UpdateResumeBannerLanguage();
+            if (_resumeBanner != null) _resumeBanner.Visibility = Visibility.Visible;
+        }
+
+        private void UpdateResumeBannerLanguage()
+        {
+            if (_resumeBanner == null || _lblResumePrompt == null) return;
+            if (_resumeCandidateIds.Count > 0)
+            {
+                string timePart = string.IsNullOrWhiteSpace(_resumeSavedTimestamp) ? "" : (" · " + _resumeSavedTimestamp);
+                _lblResumePrompt.Text = AppLang.IsEn
+                    ? string.Format("⟳  Previous session stopped with {0} unfinished item(s){1}. Choose how to proceed:", _resumeCandidateIds.Count, timePart)
+                    : string.Format("⟳  이전 설치 작업 중 미완료 항목 {0}개가 남아 있습니다{1}. 원하시는 작업을 선택하세요:", _resumeCandidateIds.Count, timePart);
+            }
+            if (_btnResumeRun != null) _btnResumeRun.Content = AppLang.T("이어서 설치", "Resume Install");
+            if (_btnResumeSelect != null) _btnResumeSelect.Content = AppLang.T("항목만 체크", "Select Only");
+            if (_btnResumeDismiss != null) _btnResumeDismiss.Content = AppLang.T("무시", "Dismiss");
+        }
+
+        private void ApplyResumeCandidateSelection()
+        {
+            HashSet<string> set = new HashSet<string>(_resumeCandidateIds, StringComparer.OrdinalIgnoreCase);
+            foreach (AppCardModel card in _allCards)
+            {
+                card.IsChecked = !string.IsNullOrWhiteSpace(card.Item.Id) && set.Contains(card.Item.Id);
+            }
+            UpdateSelectedCount();
         }
 
         private void UpdateToggleLogButtonLabel()
@@ -2062,11 +2501,12 @@ namespace BootBox
         {
             Window.Title = _dryRun ? "BootBox [DryRun]" : "BootBox";
             if (_btnLangMain != null) _btnLangMain.Content = AppLang.IsEn ? "🌐 English ▾" : "🌐 한국어 ▾";
+            if (_btnCollapseSidebar != null) _btnCollapseSidebar.ToolTip = AppLang.T("사이드바 접기", "Collapse Sidebar");
+            if (_btnExpandSidebar != null) _btnExpandSidebar.ToolTip = AppLang.T("사이드바 펼치기", "Expand Sidebar");
+            if (_chkMasterSelect != null) _chkMasterSelect.ToolTip = AppLang.T("현재 목록 전체 선택 / 전체 해제", "Select / Clear all items in current view");
+            if (_btnFilterOnlyMissing != null) _btnFilterOnlyMissing.ToolTip = AppLang.T("현재 PC에 아직 설치되지 않은 항목만 모아봅니다.", "Show only items not yet installed on this PC.");
             if (_lblCatHeader != null) _lblCatHeader.Text = AppLang.T("카테고리", "CATEGORIES");
             if (_lblSearchPlaceholder != null) _lblSearchPlaceholder.Text = AppLang.T("🔍  프로그램, CLI, 패키지 검색...", "🔍  Search apps, CLIs, packages...");
-            if (_btnSelectAll != null) _btnSelectAll.Content = AppLang.T("전체 선택", "Select All");
-            if (_btnUnselectAll != null) _btnUnselectAll.Content = AppLang.T("전체 해제", "Clear");
-            if (_btnSelectMissing != null) _btnSelectMissing.Content = AppLang.T("미설치만 선택", "Missing Only");
             if (_lblFilterCaption != null) _lblFilterCaption.Text = AppLang.T("지원 분류:", "Filter:");
             if (_lblEmptyFilterState != null) _lblEmptyFilterState.Text = AppLang.T(
                 "선택한 분류 또는 검색 조건에 해당하는 항목이 없습니다.",
@@ -2079,8 +2519,14 @@ namespace BootBox
             if (_lblSidebarSummary != null) _lblSidebarSummary.Text = AppLang.T("설치 현황", "Installed");
             if (_lblProgressCaption != null) _lblProgressCaption.Text = AppLang.T("진행률", "Progress");
             if (!_isInstalling && _lblProgressPct != null) _lblProgressPct.Text = AppLang.T("대기 중", "Idle");
-            if (_btnCancel != null) _btnCancel.Content = AppLang.T("중단", "Stop");
+            if (_btnCancel != null)
+            {
+                _btnCancel.Content = (_isInstalling && _cancelRequested)
+                    ? AppLang.T("강제 중단", "Force Stop")
+                    : AppLang.T("중단", "Stop");
+            }
             if (_btnStart != null) _btnStart.Content = AppLang.T("선택 항목 설치 시작", "Install Selected");
+            UpdateResumeBannerLanguage();
 
             foreach (CategoryNavItem nav in _categories) nav.RefreshLabel();
             foreach (AppCardModel card in _allCards) card.RefreshLocalization();
@@ -2155,11 +2601,13 @@ namespace BootBox
                 }
                 _selectedCategoryKey = "__ALL__";
                 BuildCategories();
-                ApplyFilter();
                 ScanInstalledStatus();
-                UpdateSelectedCount();
+                CheckPendingResumeSession();
                 totalLoaded = _allCards.Count;
-                AppendLog("목록(apps.json) 다시 불러오기 완료: 총 " + totalLoaded + "개 항목");
+                AppendLog(AppLang.T(
+                    "목록(apps.json) 다시 불러오기 완료: 총 " + totalLoaded + "개 항목",
+                    "Reloaded catalog (apps.json): " + totalLoaded + " items"
+                ));
                 return true;
             }
             catch (Exception ex)
@@ -2316,6 +2764,7 @@ namespace BootBox
             _visibleCards.Clear();
             string q = _searchQuery.ToLowerInvariant();
 
+            int missingInScope = 0;
             int countAll = 0;
             int countWinget = 0;
             int countManual = 0;
@@ -2335,6 +2784,15 @@ namespace BootBox
                         || card.DisplayCategory.ToLowerInvariant().Contains(q)
                         || (card.Item.Name ?? "").ToLowerInvariant().Contains(q);
                     if (!hit) continue;
+                }
+
+                if (!card.IsInstalled)
+                {
+                    missingInScope++;
+                }
+                if (_onlyMissingFilter && card.IsInstalled)
+                {
+                    continue;
                 }
 
                 countAll++;
@@ -2370,10 +2828,42 @@ namespace BootBox
                 ApplyChipVisual(_btnFilterPkgExt, _supportFilter == "PKG_EXT", ThemeBrushes.PkgBadgeBg, ThemeBrushes.PkgBadgeFg, ThemeBrushes.PkgBadgeFg);
             }
 
+            if (_btnFilterOnlyMissing != null)
+            {
+                string prefix = _onlyMissingFilter ? "✓ " : "";
+                _btnFilterOnlyMissing.Content = prefix + (AppLang.IsEn
+                    ? string.Format("Missing Only ({0})", missingInScope)
+                    : string.Format("미설치만 보기 ({0})", missingInScope));
+                ApplyChipVisual(_btnFilterOnlyMissing, _onlyMissingFilter, ThemeBrushes.ChipActiveBlueBg, ThemeBrushes.ChipActiveBlueBorder, ThemeBrushes.ChipActiveBlueFg);
+            }
+
             if (_lblEmptyFilterState != null)
             {
-                _lblEmptyFilterState.Visibility = (_visibleCards.Count == 0) ? Visibility.Visible : Visibility.Collapsed;
+                if (_visibleCards.Count == 0)
+                {
+                    if (_onlyMissingFilter && missingInScope == 0)
+                    {
+                        _lblEmptyFilterState.Text = AppLang.T(
+                            "현재 조건에서 미설치 항목이 없습니다 (모두 설치됨).",
+                            "No missing items in this view (everything is installed)."
+                        );
+                    }
+                    else
+                    {
+                        _lblEmptyFilterState.Text = AppLang.T(
+                            "선택한 분류 또는 검색 조건에 해당하는 항목이 없습니다.",
+                            "No items match the selected filter or search query."
+                        );
+                    }
+                    _lblEmptyFilterState.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    _lblEmptyFilterState.Visibility = Visibility.Collapsed;
+                }
             }
+
+            SyncMasterCheckboxState();
         }
 
         private void UpdateSelectedCount()
@@ -2385,10 +2875,25 @@ namespace BootBox
             }
             if (_lblSelectedCount != null)
             {
-                _lblSelectedCount.Text = AppLang.IsEn
-                    ? string.Format("Selected: {0} / {1}", checkedCount, _allCards.Count)
-                    : string.Format("선택됨: {0} / {1}개", checkedCount, _allCards.Count);
+                if (_visibleCards.Count != _allCards.Count)
+                {
+                    int visChecked = 0;
+                    foreach (AppCardModel vc in _visibleCards)
+                    {
+                        if (vc.IsChecked) visChecked++;
+                    }
+                    _lblSelectedCount.Text = AppLang.IsEn
+                        ? string.Format("Selected: {0} / {1} (View: {2} / {3})", checkedCount, _allCards.Count, visChecked, _visibleCards.Count)
+                        : string.Format("선택됨: {0} / {1}개 (현재 목록 {2} / {3})", checkedCount, _allCards.Count, visChecked, _visibleCards.Count);
+                }
+                else
+                {
+                    _lblSelectedCount.Text = AppLang.IsEn
+                        ? string.Format("Selected: {0} / {1}", checkedCount, _allCards.Count)
+                        : string.Format("선택됨: {0} / {1}개", checkedCount, _allCards.Count);
+                }
             }
+            SyncMasterCheckboxState();
         }
 
         private void AppendLog(string message)
@@ -2722,6 +3227,7 @@ namespace BootBox
             _lblSidebarDetail.Text = string.Format("{0} / {1}", installedCount, total);
             _sidebarMiniBar.Maximum = Math.Max(1, total);
             _sidebarMiniBar.Value = installedCount;
+            ApplyFilter();
             UpdateSelectedCount();
             AppendLog(AppLang.IsEn
                 ? string.Format("Status scan complete (Installed: {0} / Missing: {1})", installedCount, missing)
@@ -2773,11 +3279,33 @@ namespace BootBox
                 proc.OutputDataReceived += handler;
                 proc.ErrorDataReceived += handler;
 
-                proc.Start();
-                proc.BeginOutputReadLine();
-                proc.BeginErrorReadLine();
-                proc.WaitForExit();
-                return proc.ExitCode;
+                lock (_procLock)
+                {
+                    if (_forceKillRequested)
+                    {
+                        return -1;
+                    }
+                    _activeChildProcess = proc;
+                    proc.Start();
+                }
+
+                try
+                {
+                    proc.BeginOutputReadLine();
+                    proc.BeginErrorReadLine();
+                    proc.WaitForExit();
+                    return _forceKillRequested ? -1 : proc.ExitCode;
+                }
+                finally
+                {
+                    lock (_procLock)
+                    {
+                        if (object.ReferenceEquals(_activeChildProcess, proc))
+                        {
+                            _activeChildProcess = null;
+                        }
+                    }
+                }
             }
         }
 
@@ -2845,10 +3373,19 @@ namespace BootBox
                 {
                     foreach (string pkgId in item.WingetIds)
                     {
+                        if (_forceKillRequested)
+                        {
+                            return new StepResult(false, AppLang.T("강제 중단됨", "Force Stopped"));
+                        }
                         StepResult res = RunWingetPackage(wingetExe, pkgId, item.OverrideArgs);
                         lastStatus = res.StatusText;
                         if (!res.Success) allOk = false;
                     }
+                }
+
+                if (_forceKillRequested)
+                {
+                    return new StepResult(false, AppLang.T("강제 중단됨", "Force Stopped"));
                 }
 
                 if (!allOk)
@@ -2953,6 +3490,11 @@ namespace BootBox
                         validPacman.Add(p);
                     }
                 }
+                if (_forceKillRequested)
+                {
+                    return new StepResult(false, AppLang.T("강제 중단됨", "Force Stopped"));
+                }
+
                 string pkgs = string.Join(" ", validPacman.ToArray());
                 AppendLog("MSYS2 pacman으로 C/C++ 툴체인 설치 중: " + pkgs);
                 int pc = RunExternalProcess(msysBash, "-lc \"pacman -Sy --noconfirm --needed " + pkgs + "\"");
@@ -3013,6 +3555,10 @@ namespace BootBox
                 {
                     foreach (string ext in item.Extensions)
                     {
+                        if (_forceKillRequested)
+                        {
+                            return new StepResult(false, AppLang.T("강제 중단됨", "Force Stopped"));
+                        }
                         if (!SecurityValidator.IsSafePackageId(ext))
                         {
                             AppendLog("보안 차단: 허용되지 않는 VS Code 확장 ID입니다: " + ext);
@@ -3213,6 +3759,9 @@ namespace BootBox
 
             _isInstalling = true;
             _cancelRequested = false;
+            _forceKillRequested = false;
+            if (_btnCancel != null) _btnCancel.Content = AppLang.T("중단", "Stop");
+            if (_resumeBanner != null) _resumeBanner.Visibility = Visibility.Collapsed;
             SetControlsEnabled(false);
 
             _progressBar.Minimum = 0;
@@ -3231,130 +3780,249 @@ namespace BootBox
         private void SetControlsEnabled(bool enabled)
         {
             _btnStart.IsEnabled = enabled;
-            _btnSelectAll.IsEnabled = enabled;
-            _btnUnselectAll.IsEnabled = enabled;
-            _btnSelectMissing.IsEnabled = enabled;
+            if (_chkMasterSelect != null) _chkMasterSelect.IsEnabled = enabled && _visibleCards.Count > 0;
             _btnRefresh.IsEnabled = enabled;
             _btnEditJson.IsEnabled = enabled;
+            if (_btnResumeRun != null) _btnResumeRun.IsEnabled = enabled;
+            if (_btnResumeSelect != null) _btnResumeSelect.IsEnabled = enabled;
+            if (_btnResumeDismiss != null) _btnResumeDismiss.IsEnabled = enabled;
             _btnCancel.IsEnabled = !enabled;
+            if (enabled && _btnCancel != null)
+            {
+                _btnCancel.Content = AppLang.T("중단", "Stop");
+            }
         }
 
         private void RunInstallWorker(List<AppCardModel> targets, string wingetExe)
         {
-            AppendLog("============================================================");
-            AppendLog(string.Format("BootBox 자동 설치 시작 (총 {0}개 항목)", targets.Count));
-            AppendLog("============================================================");
-
-            if (wingetExe != null && !_dryRun)
+            string sessionStartedAt = DateTime.Now.ToString("yyyy-MM-dd HH:mm");
+            List<string> remainingIds = new List<string>();
+            foreach (AppCardModel t in targets)
             {
-                Window.Dispatcher.BeginInvoke(new Action(delegate
+                if (!string.IsNullOrWhiteSpace(t.Item.Id))
                 {
-                    _lblStatus.Text = AppLang.T(
-                        "winget 패키지 저장소 목록을 최신 상태로 갱신 중...",
-                        "Updating winget package repository index..."
+                    remainingIds.Add(t.Item.Id);
+                }
+            }
+
+            if (!_dryRun)
+            {
+                SaveSessionCheckpointToPath(_sessionStatePath, sessionStartedAt, true, remainingIds);
+            }
+
+            NativeDwm.PreventSystemSleep();
+            try
+            {
+                AppendLog("============================================================");
+                AppendLog(AppLang.IsEn
+                    ? string.Format("BootBox automated installation started ({0} items)", targets.Count)
+                    : string.Format("BootBox 자동 설치 시작 (총 {0}개 항목)", targets.Count));
+                AppendLog("============================================================");
+
+                if (wingetExe != null && !_dryRun && !_cancelRequested && !_forceKillRequested)
+                {
+                    Window.Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        _lblStatus.Text = AppLang.T(
+                            "winget 패키지 저장소 목록을 최신 상태로 갱신 중...",
+                            "Updating winget package repository index..."
+                        );
+                    }));
+                    AppendLog(AppLang.T("winget source update 실행 중...", "Running winget source update..."));
+                    RunExternalProcess(wingetExe, "source update --disable-interactivity");
+                }
+
+                int successCount = 0;
+                int failCount = 0;
+                bool stoppedEarly = false;
+                List<string> failedNames = new List<string>();
+
+                for (int i = 0; i < targets.Count; i++)
+                {
+                    if (_cancelRequested || _forceKillRequested)
+                    {
+                        stoppedEarly = true;
+                        AppendLog(AppLang.T(
+                            "사용자 요청으로 나머지 설치가 중단되었습니다. 미완료 항목은 자동 저장되었습니다.",
+                            "Installation stopped by user request. Unfinished items were auto-saved."
+                        ));
+                        break;
+                    }
+
+                    int stepIdx = i + 1;
+                    AppCardModel card = targets[i];
+                    string itemName = card.Name;
+
+                    Window.Dispatcher.Invoke(new Action(delegate
+                    {
+                        card.SetWorkingStatus("설치 중...", "Installing...");
+                        _lblStatus.Text = AppLang.IsEn
+                            ? string.Format("[{0} / {1}] Installing: {2}", stepIdx, targets.Count, itemName)
+                            : string.Format("[{0} / {1}] 설치 진행 중: {2}", stepIdx, targets.Count, itemName);
+                    }));
+
+                    AppendLog("------------------------------------------------------------");
+                    AppendLog(string.Format("[{0}/{1}] {2}", stepIdx, targets.Count, itemName));
+
+                    StepResult result = InstallSingleItem(card.Item, wingetExe);
+
+                    if (_forceKillRequested)
+                    {
+                        stoppedEarly = true;
+                        AppendLog(string.Format("[{0}/{1}] STOPPED: {2}", stepIdx, targets.Count, itemName));
+                        if (!_dryRun)
+                        {
+                            SaveSessionCheckpointToPath(_sessionStatePath, sessionStartedAt, true, remainingIds);
+                        }
+                        if (!_closingConfirmed)
+                        {
+                            Window.Dispatcher.Invoke(new Action(delegate
+                            {
+                                card.SetErrorStatus("강제 중단됨", "Force Stopped");
+                            }));
+                        }
+                        break;
+                    }
+
+                    if (result.Success)
+                    {
+                        successCount++;
+                        if (!string.IsNullOrWhiteSpace(card.Item.Id))
+                        {
+                            remainingIds.RemoveAll(delegate(string id)
+                            {
+                                return string.Equals(id, card.Item.Id, StringComparison.OrdinalIgnoreCase);
+                            });
+                        }
+                        AppendLog(string.Format("[{0}/{1}] OK: {2} ({3})", stepIdx, targets.Count, itemName, result.StatusText));
+                    }
+                    else
+                    {
+                        failCount++;
+                        failedNames.Add(itemName);
+                        AppendLog(string.Format("[{0}/{1}] FAIL: {2} ({3})", stepIdx, targets.Count, itemName, result.StatusText));
+                    }
+
+                    if (!_dryRun)
+                    {
+                        SaveSessionCheckpointToPath(_sessionStatePath, sessionStartedAt, true, remainingIds);
+                    }
+
+                    Window.Dispatcher.Invoke(new Action(delegate
+                    {
+                        if (result.Success) card.SetInstalledStatus(result.StatusText, "Done");
+                        else card.SetErrorStatus(result.StatusText, "Failed");
+                        _progressBar.Value = stepIdx;
+                        int pct = (int)Math.Round((stepIdx * 100.0) / targets.Count);
+                        _lblProgressPct.Text = string.Format("{0}% ({1}/{2})", pct, stepIdx, targets.Count);
+                    }));
+                }
+
+                if (!_dryRun)
+                {
+                    if (remainingIds.Count == 0)
+                    {
+                        ClearSessionCheckpointFile();
+                    }
+                    else
+                    {
+                        SaveSessionCheckpointToPath(_sessionStatePath, sessionStartedAt, false, remainingIds);
+                    }
+                }
+
+                AppendLog("============================================================");
+                AppendLog(string.Format(" Summary: OK={0}, FAIL={1}, REMAINING={2}", successCount, failCount, remainingIds.Count));
+                AppendLog("============================================================");
+
+                if (_closingConfirmed)
+                {
+                    return;
+                }
+
+                Window.Dispatcher.Invoke(new Action(delegate
+                {
+                    _isInstalling = false;
+                    SetControlsEnabled(true);
+                    _lblStatus.Text = AppLang.IsEn
+                        ? string.Format("Finished · Succeeded: {0} / Failed: {1} / Remaining: {2}", successCount, failCount, remainingIds.Count)
+                        : string.Format("작업 종료 · 성공 {0}개 / 실패 {1}개 / 미완료 {2}개", successCount, failCount, remainingIds.Count);
+
+                    int instNow = 0;
+                    foreach (AppCardModel c in _allCards) { if (c.IsInstalled) instNow++; }
+                    _lastScanInstalled = instNow;
+                    _lblSidebarDetail.Text = string.Format("{0} / {1}", instNow, _allCards.Count);
+                    _sidebarMiniBar.Value = instNow;
+                    ApplyFilter();
+                    UpdateSelectedCount();
+                    if (!_dryRun)
+                    {
+                        CheckPendingResumeSession();
+                    }
+
+                    StringBuilder msg = new StringBuilder();
+                    if (AppLang.IsEn)
+                    {
+                        msg.AppendFormat(
+                            stoppedEarly
+                                ? "BootBox installation stopped safely.\n\n- Succeeded: {0}\n- Failed: {1}\n- Saved for Resume: {2}"
+                                : "BootBox installation task completed!\n\n- Succeeded: {0}\n- Failed: {1}",
+                            successCount, failCount, remainingIds.Count
+                        );
+                        if (failedNames.Count > 0)
+                        {
+                            msg.Append("\n\n[Needs Attention]\n- " + string.Join("\n- ", failedNames.ToArray()));
+                        }
+                        if (!_dryRun && remainingIds.Count > 0)
+                        {
+                            msg.Append("\n\n* Unfinished items were auto-saved. You can resume them anytime using the top recovery banner.");
+                        }
+                        msg.Append("\n\n* Newly installed CLI tools (agy, claude, copilot, gcc, python, etc.) will be available on PATH when you open a new terminal.");
+                    }
+                    else
+                    {
+                        msg.AppendFormat(
+                            stoppedEarly
+                                ? "BootBox 설치 작업이 중단되었습니다.\n\n- 성공 / 완료: {0}개\n- 실패: {1}개\n- 이어하기 저장됨: {2}개"
+                                : "BootBox 설치 작업이 완료되었습니다!\n\n- 성공 / 완료: {0}개\n- 실패: {1}개",
+                            successCount, failCount, remainingIds.Count
+                        );
+                        if (failedNames.Count > 0)
+                        {
+                            msg.Append("\n\n[확인 필요 항목]\n- " + string.Join("\n- ", failedNames.ToArray()));
+                        }
+                        if (!_dryRun && remainingIds.Count > 0)
+                        {
+                            msg.Append("\n\n* 미완료 항목이 자동 저장되었습니다. 상단 복구 배너에서 원하실 때 선택해 이어서 설치할 수 있습니다.");
+                        }
+                        msg.Append("\n\n* 새로 설치된 CLI 도구(agy, claude, copilot, gcc, python 등)는 새 터미널 창을 열면 PATH가 적용됩니다.");
+                    }
+
+                    MessageBox.Show(
+                        Window,
+                        msg.ToString(),
+                        stoppedEarly
+                            ? AppLang.T("BootBox 설치 중단됨", "BootBox Installation Stopped")
+                            : AppLang.T("BootBox 자동 설치 완료", "BootBox Setup Finished"),
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information
                     );
                 }));
-                AppendLog("winget source update 실행 중...");
-                RunExternalProcess(wingetExe, "source update --disable-interactivity");
             }
-
-            int successCount = 0;
-            int failCount = 0;
-            List<string> failedNames = new List<string>();
-
-            for (int i = 0; i < targets.Count; i++)
+            finally
             {
-                if (_cancelRequested)
+                NativeDwm.AllowSystemSleep();
+                if (!_dryRun)
                 {
-                    AppendLog(AppLang.T("사용자 요청으로 나머지 설치가 중단되었습니다.", "Installation stopped by user request."));
-                    break;
+                    if (remainingIds.Count == 0)
+                    {
+                        ClearSessionCheckpointFile();
+                    }
+                    else
+                    {
+                        SaveSessionCheckpointToPath(_sessionStatePath, sessionStartedAt, false, remainingIds);
+                    }
                 }
-
-                int stepIdx = i + 1;
-                AppCardModel card = targets[i];
-                string itemName = card.Name;
-
-                Window.Dispatcher.Invoke(new Action(delegate
-                {
-                    card.SetWorkingStatus("설치 중...", "Installing...");
-                    _lblStatus.Text = AppLang.IsEn
-                        ? string.Format("[{0} / {1}] Installing: {2}", stepIdx, targets.Count, itemName)
-                        : string.Format("[{0} / {1}] 설치 진행 중: {2}", stepIdx, targets.Count, itemName);
-                }));
-
-                AppendLog("------------------------------------------------------------");
-                AppendLog(string.Format("[{0}/{1}] {2}", stepIdx, targets.Count, itemName));
-
-                StepResult result = InstallSingleItem(card.Item, wingetExe);
-
-                if (result.Success)
-                {
-                    successCount++;
-                    AppendLog(string.Format("[{0}/{1}] OK: {2} ({3})", stepIdx, targets.Count, itemName, result.StatusText));
-                }
-                else
-                {
-                    failCount++;
-                    failedNames.Add(itemName);
-                    AppendLog(string.Format("[{0}/{1}] FAIL: {2} ({3})", stepIdx, targets.Count, itemName, result.StatusText));
-                }
-
-                Window.Dispatcher.Invoke(new Action(delegate
-                {
-                    if (result.Success) card.SetInstalledStatus(result.StatusText, "Done");
-                    else card.SetErrorStatus(result.StatusText, "Failed");
-                    _progressBar.Value = stepIdx;
-                    int pct = (int)Math.Round((stepIdx * 100.0) / targets.Count);
-                    _lblProgressPct.Text = string.Format("{0}% ({1}/{2})", pct, stepIdx, targets.Count);
-                }));
             }
-
-            AppendLog("============================================================");
-            AppendLog(string.Format(" Summary: OK={0}, FAIL={1}", successCount, failCount));
-            AppendLog("============================================================");
-
-            Window.Dispatcher.Invoke(new Action(delegate
-            {
-                _isInstalling = false;
-                SetControlsEnabled(true);
-                _lblStatus.Text = AppLang.IsEn
-                    ? string.Format("Finished · Succeeded: {0} / Failed: {1}", successCount, failCount)
-                    : string.Format("작업 종료 · 성공 {0}개 / 실패 {1}개", successCount, failCount);
-
-                int instNow = 0;
-                foreach (AppCardModel c in _allCards) { if (c.IsInstalled) instNow++; }
-                _lastScanInstalled = instNow;
-                _lblSidebarDetail.Text = string.Format("{0} / {1}", instNow, _allCards.Count);
-                _sidebarMiniBar.Value = instNow;
-
-                StringBuilder msg = new StringBuilder();
-                if (AppLang.IsEn)
-                {
-                    msg.AppendFormat("BootBox installation task completed!\n\n- Succeeded: {0}\n- Failed: {1}", successCount, failCount);
-                    if (failedNames.Count > 0)
-                    {
-                        msg.Append("\n\n[Needs Attention]\n- " + string.Join("\n- ", failedNames.ToArray()));
-                    }
-                    msg.Append("\n\n* Newly installed CLI tools (agy, claude, copilot, gcc, python, etc.) will be available on PATH when you open a new terminal.");
-                }
-                else
-                {
-                    msg.AppendFormat("BootBox 설치 작업이 완료되었습니다!\n\n- 성공 / 완료: {0}개\n- 실패: {1}개", successCount, failCount);
-                    if (failedNames.Count > 0)
-                    {
-                        msg.Append("\n\n[확인 필요 항목]\n- " + string.Join("\n- ", failedNames.ToArray()));
-                    }
-                    msg.Append("\n\n* 새로 설치된 CLI 도구(agy, claude, copilot, gcc, python 등)는 새 터미널 창을 열면 PATH가 적용됩니다.");
-                }
-
-                MessageBox.Show(
-                    Window,
-                    msg.ToString(),
-                    AppLang.T("BootBox 자동 설치 완료", "BootBox Setup Finished"),
-                    MessageBoxButton.OK,
-                    MessageBoxImage.Information
-                );
-            }));
         }
 
         public string RunSelfTestSummary()
@@ -3408,9 +4076,75 @@ namespace BootBox
             }
 
             int installed = ScanInstalledStatus();
+
+            // 1) 사이드바 접기 / 펼치기 검증
+            SetSidebarCollapsed(true);
+            if (!_sidebarCollapsed || _sidebarBorder.Visibility != Visibility.Collapsed || _btnExpandSidebar.Visibility != Visibility.Visible)
+            {
+                throw new InvalidOperationException("Sidebar collapse self-test failed.");
+            }
+            SetSidebarCollapsed(false);
+            if (_sidebarCollapsed || _sidebarBorder.Visibility != Visibility.Visible || _btnExpandSidebar.Visibility != Visibility.Collapsed)
+            {
+                throw new InvalidOperationException("Sidebar expand self-test failed.");
+            }
+
+            // 2) 메일 시스템 스타일 단일 3-State 마스터 체크박스 검증
+            List<bool> savedChecks = new List<bool>();
+            foreach (AppCardModel c in _allCards) savedChecks.Add(c.IsChecked);
+            foreach (AppCardModel c in _allCards) c.IsChecked = false;
+            UpdateSelectedCount();
+            if (_chkMasterSelect.IsChecked != false)
+            {
+                throw new InvalidOperationException("Master checkbox unchecked state self-test failed.");
+            }
+            _allCards[0].IsChecked = true;
+            UpdateSelectedCount();
+            if (_chkMasterSelect.IsChecked != null)
+            {
+                throw new InvalidOperationException("Master checkbox indeterminate state self-test failed.");
+            }
+            foreach (AppCardModel c in _allCards) c.IsChecked = true;
+            UpdateSelectedCount();
+            if (_chkMasterSelect.IsChecked != true)
+            {
+                throw new InvalidOperationException("Master checkbox all-checked state self-test failed.");
+            }
+            for (int idx = 0; idx < _allCards.Count; idx++) _allCards[idx].IsChecked = savedChecks[idx];
+            UpdateSelectedCount();
+
+            // 3) 미설치만 보기 상단 필터 버튼 검증
+            int expectedMissing = _allCards.Count - installed;
+            SetOnlyMissingFilter(true);
+            if (_visibleCards.Count != expectedMissing)
+            {
+                throw new InvalidOperationException("Missing-only filter self-test failed.");
+            }
+            SetOnlyMissingFilter(false);
+            if (_visibleCards.Count != _allCards.Count)
+            {
+                throw new InvalidOperationException("Missing-only filter reset self-test failed.");
+            }
+
+            // 4) 세션 체크포인트 저장 및 복구 파싱 검증
+            string tempCheckpoint = Path.Combine(_logsDir, ".selftest_session_" + Guid.NewGuid().ToString("N") + ".json");
+            try
+            {
+                SaveSessionCheckpointToPath(tempCheckpoint, "2026-12-23 22:00", false, new string[] { "git", "python312" });
+                InstallSessionState loadedSession = ReadSessionCheckpointFromPath(tempCheckpoint);
+                if (loadedSession == null || loadedSession.PendingIds == null || loadedSession.PendingIds.Length != 2 || loadedSession.PendingIds[0] != "git")
+                {
+                    throw new InvalidOperationException("Session checkpoint round-trip self-test failed.");
+                }
+            }
+            finally
+            {
+                if (File.Exists(tempCheckpoint)) File.Delete(tempCheckpoint);
+            }
+
             return string.Format(
-                "SELFTEST_OK: UI=WPF-ORCA-Monochrome Lang=KO+EN Security=Hardened Items={0} Categories={1} Winget={2} NonWinget={3} PkgExt={4} Installed={5} LogVisible={6}",
-                _allCards.Count, _categories.Count - 1, wingetSupportedCount, manualCount, pkgExtCount, installed, _logVisible
+                "SELFTEST_OK: UI=WPF-ORCA-Monochrome Lang=KO+EN Security=Hardened Features=Sidebar+TriCheck+MissingFilter+SafeResume Items={0} Categories={1} Winget={2} NonWinget={3} PkgExt={4} Installed={5} Missing={6} LogVisible={7}",
+                _allCards.Count, _categories.Count - 1, wingetSupportedCount, manualCount, pkgExtCount, installed, expectedMissing, _logVisible
             );
         }
     }
