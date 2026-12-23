@@ -6,14 +6,16 @@ Windows PC 포맷 직후, 별도 런타임이나 사전 환경 설정 없이 실
 
 ## 주요 특징
 
-- **단일 설치 파일 (`BootBox_Setup.exe`, ~93 KB)**: 포맷 전 이 파일 하나만 USB/클라우드 또는 이 저장소에서 내려받아 실행하면 됩니다.
-- **정식 Windows 앱 설치 경험**:
-  - 기본 설치 경로: `%LOCALAPPDATA%\Programs\BootBox` (설치 시 `C:\Program Files\BootBox` 등으로 변경 가능)
-  - 설치 시 **바탕화면 바로가기**, **시작 메뉴 바로가기**, **설치 후 바로 실행** 옵션 선택 가능
-  - Windows **설정 > 앱 > 설치된 앱** 정식 등록 및 `Uninstall.exe` 깔끔한 제거 지원
-- **순수 네이티브 Windows GUI (`.NET Framework 4.x WinForms`)**:
-  - Windows 10 / 11 기본 내장 런타임만 사용하여 포맷 직후 추가 설치 없이 즉시 실행됩니다.
-  - 뒤쪽에 PowerShell / CMD 콘솔 창이 뜨지 않으며, High-DPI 배율(125%/150% 등)과 창 크기 조절에 맞춰 반응형으로 표시됩니다.
+- **단일 설치 · 제거 파일 (`BootBox_Setup.exe`, ~160 KB)**: 포맷 전 이 파일 하나만 USB/클라우드 또는 이 저장소에서 내려받아 실행하면 설치, 업데이트/재설치, 제거(Uninstall)를 모두 처리할 수 있습니다.
+- **정식 Windows 앱 설치 · 제거 경험**:
+  - 기본 설치 경로: `C:\Program Files\BootBox` (관리자 보호 영역 기본 적용 · 설치 시 원하는 경로로 변경 가능)
+  - Windows **시작 메뉴 · 검색 바로가기 필수 기본 등록** 및 설치 시 **바탕화면 바로가기 생성**, **설치 후 바로 실행** 옵션 선택 가능
+  - `BootBox_Setup.exe`의 **[제거 (Uninstall)]** 버튼, Windows **설정 > 앱 > 설치된 앱**, 또는 설치 폴더 내 `Uninstall.exe` 어디서든 깔끔하게 제거 가능
+- **ORCA 스타일 다크 모노톤 네이티브 UI & 실시간 한/영(`KO` · `EN`) 전환**:
+  - Windows 10 / 11 기본 내장 `.NET Framework 4.x WPF` 런타임만 사용하여 포맷 직후 추가 설치 없이 즉시 실행되며, 뒤쪽에 콘솔 창이 뜨지 않습니다.
+  - 매트 차콜(`#2A2A2A` / `#292C33` / `#171717`) & 오프화이트(`#E5E5E5`) 모노톤 디자인과 전용 다크 아이콘을 적용했습니다.
+  - **설치 마법사(`BootBox_Setup.exe`), 본 프로그램(`BootBox.exe`), 목록 편집 팝업** 어디서든 **`🌐 한국어 ▾` / `🌐 English ▾` 언어 선택 드롭다운**을 열어 원하는 언어(`한국어` / `English`)를 즉시 선택·전환할 수 있으며, Setup에서 선택한 언어가 설치 후 본 프로그램까지 자동 연동됩니다.
+  - 좌측 카테고리 사이드바, **`winget 지원` / `winget 미지원(수동·웹)` / `패키지·확장` 원클릭 지원 분류 칩**, 실시간 검색, 접이식 상세 로그 패널 및 단일 인스턴스 중복 실행 방지(`Mutex`)를 제공합니다.
 - **통합 멀티 설치 엔진 & 스마트 감지**:
   - `winget`, `MSYS2 pacman`, `Python pip`, `VS Code 확장`, `로컬 설치파일/공식 다운로드 링크`를 단일 체크박스 UI에서 순서대로 자동 처리합니다.
   - 창 실행 시 현재 PC의 설치 상태를 자동 스캔하며, **[미설치 항목만 선택]** 버튼으로 중간 재시작 시에도 빠진 항목만 이어 설치할 수 있습니다.
@@ -21,7 +23,7 @@ Windows PC 포맷 직후, 별도 런타임이나 사전 환경 설정 없이 실
 
 ---
 
-## 기본 포함 설치 목록 (총 25종)
+## 기본 포함 설치 목록 (총 26종)
 
 | 카테고리 | 항목 | 설치 방식 |
 | :--- | :--- | :--- |
@@ -50,6 +52,7 @@ Windows PC 포맷 직후, 별도 런타임이나 사전 환경 설정 없이 실
 | | Python 엔지니어링·데이터 패키지 (`numpy`, `scipy`, `matplotlib`, `pandas`, `pyserial`, `requests`) | `pip` |
 | | VS Code 필수 확장 7종 (`Remote-SSH`, `C/C++ Extension Pack`, `CMake Tools`, `Python`, `Pylance`, `Claude Code`, `Gemini Code Assist`) | `code --install-extension` |
 | | easyDSP *(MCU 디버깅 툴)* | `installers\` 로컬 실행 / [공식 사이트](https://www.easydsp.com) |
+| | VMware Workstation Pro *(가상머신 · Windows ISO 별도 준비)* | `installers\` 로컬 실행 / [공식 사이트](https://www.vmware.com/products/desktop-hypervisor/workstation-and-fusion) |
 
 ---
 
@@ -57,8 +60,8 @@ Windows PC 포맷 직후, 별도 런타임이나 사전 환경 설정 없이 실
 
 ### 1) 다운로드 및 설치
 1. 이 저장소의 [`dist/BootBox_Setup.exe`](dist/BootBox_Setup.exe) 파일을 내려받아 실행합니다.
-2. 설치 마법사에서 설치 위치(기본값: `%LOCALAPPDATA%\Programs\BootBox`)와 **바탕화면 / 시작 메뉴 바로가기 생성 여부**를 선택한 뒤 **[설치]**를 누릅니다.
-3. 설치가 끝나면 **BootBox**를 실행하고, 필요한 항목을 확인한 뒤 **[선택 항목 자동 설치 시작]**을 클릭합니다.
+2. 설치 마법사에서 설치 위치(기본값: `C:\Program Files\BootBox`)와 **바탕화면 바로가기 / 설치 후 바로 실행 여부**를 확인한 뒤 **[설치]**를 누릅니다 *(시작 메뉴 바로가기는 자동 등록됩니다)*.
+3. 설치가 끝나면 **BootBox**를 실행하고, 필요한 항목을 확인한 뒤 **[선택 항목 설치 시작]**을 클릭합니다.
 
 ### 2) 설치 완료 후 초기 인증 명령어 (새 터미널)
 ```powershell
@@ -68,10 +71,12 @@ claude          # Claude Code CLI 로그인
 copilot         # GitHub Copilot CLI 실행 후 /login
 ```
 
-### 3) 목록 커스터마이징 (`apps.json`)
-- BootBox 상단의 **[목록(apps.json) 편집]** 버튼을 누르거나 설치 폴더의 `apps.json`을 열어 프로그램·패키지를 자유롭게 추가/삭제할 수 있습니다.
+### 3) 목록 커스터마이징 & `winget` 지원 여부 확인 (`apps.json`)
+- BootBox 좌측 하단의 **[✎ 목록 편집 · winget 확인]** 버튼을 누르면 **winget 공식 저장소 지원 여부 확인 팝업**이 열립니다.
+  - 추가하려는 프로그램 이름을 검색해 **`winget` 지원 여부와 정확한 패키지 ID**를 즉시 조회하고, **[winget용 JSON 복사]** 또는 **[미지원(installers)용 JSON 복사]**로 템플릿을 복사해 `apps.json`에 붙여넣은 뒤 **[↻ 저장한 목록 즉시 반영]**으로 재시작 없이 바로 적용할 수 있습니다.
+- 메인 화면 상단의 **지원 분류 필터(`전체` / `✓ winget 지원` / `⚠ winget 미지원 · 수동/웹` / `패키지 · 확장 자동`)**와 각 카드의 컬러 배지를 통해 전체 항목의 `winget` 지원 여부를 한눈에 분류·관측할 수 있습니다.
 - `defaultChecked` 값을 `true` / `false`로 변경하여 기본 체크 여부를 조절할 수 있습니다.
-- `winget` 미지원 프로그램(예: `easyDSP`)의 설치 파일(`.exe` / `.msi`)을 **[installers 폴더 열기]**로 열리는 폴더에 넣어두면 체크 시 자동으로 해당 설치기를 실행합니다.
+- `winget` 미지원 프로그램(예: `easyDSP`, `VMware Workstation Pro`)의 설치 파일(`.exe` / `.msi`)을 **[installers]** 버튼으로 열리는 폴더에 넣어두면 체크 시 **디지털 서명(Authenticode) 및 SHA-256 해시 확인 팝업**을 거쳐 안전하게 실행합니다.
 
 ---
 
@@ -94,8 +99,8 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -RunTests
 ```text
 bootbox/
 ├── src/
-│   ├── BootBoxApp.cs        # BootBox.exe 메인 GUI 및 설치 엔진 소스
-│   ├── Installer.cs         # BootBox_Setup.exe 단일 파일 설치 마법사 소스
+│   ├── BootBoxApp.cs        # BootBox.exe 모던 WPF GUI 및 설치 엔진 소스
+│   ├── Installer.cs         # BootBox_Setup.exe 모던 WPF 설치·제거 마법사 소스
 │   ├── Uninstaller.cs       # Uninstall.exe 제어판 연동 제거 프로그램 소스
 │   └── app.manifest         # High-DPI 및 Common Controls v6 매니페스트
 ├── config/
@@ -115,8 +120,10 @@ bootbox/
 
 ## 제거 방법
 
-- Windows **설정 > 앱 > 설치된 앱**에서 **BootBox**를 선택해 제거하거나,
-- 설치 폴더(`%LOCALAPPDATA%\Programs\BootBox`)의 `Uninstall.exe`를 실행하면 프로그램 파일, 바탕화면/시작 메뉴 바로가기, 레지스트리 항목이 모두 정리됩니다.
+아래 세 가지 방법 중 편한 방식으로 깔끔하게 제거할 수 있습니다(프로그램 파일, 바탕화면/시작 메뉴 바로가기, 레지스트리 등록 정보 일괄 정리):
+- `BootBox_Setup.exe`를 실행하고 하단의 **[제거 (Uninstall)]** 버튼 클릭
+- Windows **설정 > 앱 > 설치된 앱**에서 **BootBox** 선택 후 제거
+- 설치 폴더(`C:\Program Files\BootBox`) 내 `Uninstall.exe` 실행
 
 ---
 

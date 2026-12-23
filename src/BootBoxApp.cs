@@ -1,30 +1,294 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Diagnostics;
-using System.Drawing;
+using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Security.Principal;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
-using System.Windows.Forms;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Markup;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 
 namespace BootBox
 {
+    public static class AppLang
+    {
+        private const string PrefsRegKey = @"Software\BootBox";
+        public static bool IsEn { get; private set; }
+
+        private static void ApplyThreadCulture()
+        {
+            try
+            {
+                CultureInfo ci = CultureInfo.GetCultureInfo(IsEn ? "en-US" : "ko-KR");
+                Thread.CurrentThread.CurrentUICulture = ci;
+            }
+            catch { }
+        }
+
+        public static void Initialize(string cliLang)
+        {
+            if (!string.IsNullOrWhiteSpace(cliLang))
+            {
+                IsEn = cliLang.Trim().Equals("en", StringComparison.OrdinalIgnoreCase);
+                ApplyThreadCulture();
+                SavePreference();
+                return;
+            }
+
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.OpenSubKey(PrefsRegKey))
+                {
+                    if (key != null)
+                    {
+                        object val = key.GetValue("Language");
+                        if (val != null)
+                        {
+                            string s = val.ToString().Trim();
+                            if (s.Equals("en", StringComparison.OrdinalIgnoreCase)) { IsEn = true; ApplyThreadCulture(); return; }
+                            if (s.Equals("ko", StringComparison.OrdinalIgnoreCase)) { IsEn = false; ApplyThreadCulture(); return; }
+                        }
+                    }
+                }
+            }
+            catch { }
+
+            IsEn = !CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("ko", StringComparison.OrdinalIgnoreCase);
+            ApplyThreadCulture();
+        }
+
+        public static void SetEnglish(bool isEn, bool persist)
+        {
+            IsEn = isEn;
+            ApplyThreadCulture();
+            if (persist) SavePreference();
+        }
+
+        public static void SavePreference()
+        {
+            try
+            {
+                using (RegistryKey key = Registry.CurrentUser.CreateSubKey(PrefsRegKey))
+                {
+                    if (key != null)
+                    {
+                        key.SetValue("Language", IsEn ? "en" : "ko", RegistryValueKind.String);
+                    }
+                }
+            }
+            catch { }
+        }
+
+        public static string T(string ko, string en)
+        {
+            return IsEn ? en : ko;
+        }
+
+        public static bool IsUacCancelled(Exception ex)
+        {
+            Win32Exception w = ex as Win32Exception;
+            return w != null && w.NativeErrorCode == 1223;
+        }
+
+        private static bool ContainsKoreanChars(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return false;
+            foreach (char c in s)
+            {
+                if ((c >= 0xAC00 && c <= 0xD7A3) || (c >= 0x3131 && c <= 0x318E)) return true;
+            }
+            return false;
+        }
+
+        public static string DescribeError(Exception ex)
+        {
+            if (ex == null) return T("알 수 없는 오류가 발생했습니다.", "An unknown error occurred.");
+
+            Win32Exception w = ex as Win32Exception;
+            if (w != null)
+            {
+                switch (w.NativeErrorCode)
+                {
+                    case 1223:
+                        return T("사용자가 작업을 취소했습니다.", "The operation was canceled by the user.");
+                    case 5:
+                        return T("액세스가 거부되었습니다 (권한 부족).", "Access is denied (insufficient permissions).");
+                    case 2:
+                    case 3:
+                        return T("지정된 파일 또는 경로를 찾을 수 없습니다.", "The system cannot find the specified file or path.");
+                    case 32:
+                        return T("다른 프로세스가 파일을 사용 중입니다.", "The file is currently in use by another process.");
+                    default:
+                        return T("Windows 시스템 오류 (코드 ", "Windows system error (code ") + w.NativeErrorCode + ")";
+                }
+            }
+            if (ex is UnauthorizedAccessException)
+            {
+                return T(
+                    "파일 또는 폴더에 접근할 수 없습니다 (권한 부족 또는 사용 중).",
+                    "Access to the file or folder was denied (insufficient permissions or file in use)."
+                );
+            }
+            if (ex is FileNotFoundException || ex is DirectoryNotFoundException)
+            {
+                return T("대상 파일 또는 폴더를 찾을 수 없습니다.", "The target file or directory could not be found.");
+            }
+            if (ex is IOException)
+            {
+                return T(
+                    "파일 입출력 오류가 발생했습니다 (파일이 실행 중이거나 잠겨 있을 수 있습니다).",
+                    "A file I/O error occurred (a file may be running or locked)."
+                );
+            }
+
+            string msg = ex.Message ?? "";
+            if (IsEn && ContainsKoreanChars(msg))
+            {
+                return string.Format("Validation or runtime error ({0}, 0x{1:X8}).", ex.GetType().Name, ex.HResult);
+            }
+            return msg;
+        }
+    }
+
+    public static class LanguageDropdownHelper
+    {
+        private static Brush FreezeBrush(string hex)
+        {
+            SolidColorBrush b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+            b.Freeze();
+            return b;
+        }
+
+        public static Popup Attach(
+            Window ownerWindow,
+            Button triggerBtn,
+            Func<bool> getIsEnglish,
+            Action<bool> onSelectEnglish)
+        {
+            Brush popupBg = FreezeBrush("#24252A");
+            Brush popupBorder = FreezeBrush("#4E515C");
+            Brush activeRowBg = FreezeBrush("#363942");
+            Brush hoverRowBg = FreezeBrush("#424651");
+            Brush activeFg = FreezeBrush("#F5F5F5");
+            Brush inactiveFg = FreezeBrush("#B4B8C2");
+
+            Popup popup = new Popup();
+            popup.PlacementTarget = triggerBtn;
+            popup.Placement = PlacementMode.Bottom;
+            popup.VerticalOffset = 4;
+            popup.StaysOpen = false;
+            popup.AllowsTransparency = true;
+
+            Border outer = new Border();
+            outer.Background = popupBg;
+            outer.BorderBrush = popupBorder;
+            outer.BorderThickness = new Thickness(1);
+            outer.CornerRadius = new CornerRadius(8);
+            outer.Padding = new Thickness(4);
+            outer.MinWidth = 138;
+
+            StackPanel stack = new StackPanel();
+
+            TextBlock txtKo = new TextBlock { Text = "한국어", FontSize = 12.2, VerticalAlignment = VerticalAlignment.Center };
+            TextBlock chkKo = new TextBlock { Text = "✓", FontSize = 12, FontWeight = FontWeights.Bold, Foreground = activeFg, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+            Grid gridKo = new Grid();
+            gridKo.Children.Add(txtKo);
+            gridKo.Children.Add(chkKo);
+            Border rowKo = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(10, 7, 10, 7), Margin = new Thickness(0, 0, 0, 2), Cursor = Cursors.Hand, Child = gridKo };
+
+            TextBlock txtEn = new TextBlock { Text = "English", FontSize = 12.2, VerticalAlignment = VerticalAlignment.Center };
+            TextBlock chkEn = new TextBlock { Text = "✓", FontSize = 12, FontWeight = FontWeights.Bold, Foreground = activeFg, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Center };
+            Grid gridEn = new Grid();
+            gridEn.Children.Add(txtEn);
+            gridEn.Children.Add(chkEn);
+            Border rowEn = new Border { CornerRadius = new CornerRadius(6), Padding = new Thickness(10, 7, 10, 7), Cursor = Cursors.Hand, Child = gridEn };
+
+            Action refreshRows = delegate
+            {
+                bool isEn = getIsEnglish();
+                rowKo.Background = !isEn ? activeRowBg : Brushes.Transparent;
+                txtKo.Foreground = !isEn ? activeFg : inactiveFg;
+                txtKo.FontWeight = !isEn ? FontWeights.SemiBold : FontWeights.Normal;
+                chkKo.Visibility = !isEn ? Visibility.Visible : Visibility.Collapsed;
+
+                rowEn.Background = isEn ? activeRowBg : Brushes.Transparent;
+                txtEn.Foreground = isEn ? activeFg : inactiveFg;
+                txtEn.FontWeight = isEn ? FontWeights.SemiBold : FontWeights.Normal;
+                chkEn.Visibility = isEn ? Visibility.Visible : Visibility.Collapsed;
+            };
+
+            rowKo.MouseEnter += delegate { rowKo.Background = hoverRowBg; txtKo.Foreground = activeFg; };
+            rowKo.MouseLeave += delegate { refreshRows(); };
+            rowKo.MouseLeftButtonUp += delegate
+            {
+                popup.IsOpen = false;
+                if (getIsEnglish()) onSelectEnglish(false);
+            };
+
+            rowEn.MouseEnter += delegate { rowEn.Background = hoverRowBg; txtEn.Foreground = activeFg; };
+            rowEn.MouseLeave += delegate { refreshRows(); };
+            rowEn.MouseLeftButtonUp += delegate
+            {
+                popup.IsOpen = false;
+                if (!getIsEnglish()) onSelectEnglish(true);
+            };
+
+            stack.Children.Add(rowKo);
+            stack.Children.Add(rowEn);
+            outer.Child = stack;
+            popup.Child = outer;
+
+            DateTime lastClosedUtc = DateTime.MinValue;
+            popup.Closed += delegate { lastClosedUtc = DateTime.UtcNow; };
+
+            triggerBtn.Click += delegate
+            {
+                if ((DateTime.UtcNow - lastClosedUtc).TotalMilliseconds < 180) return;
+                refreshRows();
+                popup.IsOpen = true;
+            };
+
+            if (ownerWindow != null)
+            {
+                ownerWindow.LocationChanged += delegate { popup.IsOpen = false; };
+                ownerWindow.Deactivated += delegate { popup.IsOpen = false; };
+            }
+
+            return popup;
+        }
+    }
+
     [DataContract]
     public class AppItem
     {
         [DataMember(Name = "id")] public string Id;
         [DataMember(Name = "category")] public string Category;
+        [DataMember(Name = "categoryEn")] public string CategoryEn;
         [DataMember(Name = "name")] public string Name;
+        [DataMember(Name = "nameEn")] public string NameEn;
         [DataMember(Name = "description")] public string Description;
+        [DataMember(Name = "descriptionEn")] public string DescriptionEn;
         [DataMember(Name = "defaultChecked")] public bool DefaultChecked;
         [DataMember(Name = "type")] public string Type;
         [DataMember(Name = "wingetIds")] public string[] WingetIds;
         [DataMember(Name = "overrideArgs")] public string OverrideArgs;
+        [DataMember(Name = "fallbackAction")] public string FallbackAction;
         [DataMember(Name = "fallbackScript")] public string FallbackScript;
         [DataMember(Name = "fallbackNpmPackage")] public string FallbackNpmPackage;
         [DataMember(Name = "pacmanPackages")] public string[] PacmanPackages;
@@ -40,18 +304,907 @@ namespace BootBox
         [DataMember(Name = "detectVscodeExtensions")] public string[] DetectVscodeExtensions;
     }
 
+    public class AppCardModel : INotifyPropertyChanged
+    {
+        public event PropertyChangedEventHandler PropertyChanged;
+        public AppItem Item { get; private set; }
+
+        private bool _isChecked;
+        private string _statusText;
+        private string _statusKo = "확인 전";
+        private string _statusEn = "Pending";
+        private Brush _statusBg;
+        private Brush _statusFg;
+        private Brush _statusDot;
+        private bool _isInstalled;
+
+        public string Name
+        {
+            get
+            {
+                if (AppLang.IsEn && !string.IsNullOrWhiteSpace(Item.NameEn)) return Item.NameEn;
+                return Item.Name ?? "";
+            }
+        }
+
+        public string Description
+        {
+            get
+            {
+                if (AppLang.IsEn && !string.IsNullOrWhiteSpace(Item.DescriptionEn)) return Item.DescriptionEn;
+                return Item.Description ?? "";
+            }
+        }
+
+        public string Category { get { return Item.Category ?? "기타"; } }
+
+        public string DisplayCategory
+        {
+            get
+            {
+                if (AppLang.IsEn && !string.IsNullOrWhiteSpace(Item.CategoryEn)) return Item.CategoryEn;
+                return Category;
+            }
+        }
+
+        public string TypeBadge { get; private set; }
+        public string SupportGroup { get; private set; }
+        public string BadgeTooltip { get; private set; }
+        public Brush TypeBadgeBg { get; private set; }
+        public Brush TypeBadgeBorder { get; private set; }
+        public Brush TypeBadgeFg { get; private set; }
+
+        public bool IsInstalled
+        {
+            get { return _isInstalled; }
+            set { _isInstalled = value; OnPropertyChanged("IsInstalled"); }
+        }
+
+        public bool IsChecked
+        {
+            get { return _isChecked; }
+            set
+            {
+                if (_isChecked != value)
+                {
+                    _isChecked = value;
+                    OnPropertyChanged("IsChecked");
+                    if (CheckChanged != null) CheckChanged();
+                }
+            }
+        }
+
+        public string StatusText
+        {
+            get { return _statusText; }
+            set { _statusText = value; OnPropertyChanged("StatusText"); }
+        }
+
+        public Brush StatusBg
+        {
+            get { return _statusBg; }
+            set { _statusBg = value; OnPropertyChanged("StatusBg"); }
+        }
+
+        public Brush StatusFg
+        {
+            get { return _statusFg; }
+            set { _statusFg = value; OnPropertyChanged("StatusFg"); }
+        }
+
+        public Brush StatusDot
+        {
+            get { return _statusDot; }
+            set { _statusDot = value; OnPropertyChanged("StatusDot"); }
+        }
+
+        public Action CheckChanged;
+
+        public AppCardModel(AppItem item)
+        {
+            Item = item;
+            _isChecked = item.DefaultChecked;
+            ConfigureSupportClassification(item);
+            SetNeutralStatus("확인 전", "Pending");
+        }
+
+        public void RefreshLocalization()
+        {
+            ConfigureSupportClassification(Item);
+            StatusText = AppLang.T(_statusKo, _statusEn);
+            OnPropertyChanged("Name");
+            OnPropertyChanged("Description");
+            OnPropertyChanged("DisplayCategory");
+            OnPropertyChanged("TypeBadge");
+            OnPropertyChanged("BadgeTooltip");
+        }
+
+        private void ConfigureSupportClassification(AppItem item)
+        {
+            string t = item.Type ?? "";
+            bool hasWinget = (t == "winget" || t == "msys2-toolchain") ||
+                             (item.WingetIds != null && item.WingetIds.Length > 0);
+
+            if (hasWinget)
+            {
+                SupportGroup = "WINGET";
+                TypeBadge = (t == "msys2-toolchain")
+                    ? "✓ winget · pacman"
+                    : AppLang.T("✓ winget 지원", "✓ winget");
+                TypeBadgeBg = ThemeBrushes.WingetBadgeBg;
+                TypeBadgeBorder = ThemeBrushes.WingetBadgeBorder;
+                TypeBadgeFg = ThemeBrushes.WingetBadgeFg;
+                string ids = (item.WingetIds != null && item.WingetIds.Length > 0)
+                    ? string.Join(", ", item.WingetIds)
+                    : "(winget)";
+                BadgeTooltip = AppLang.T(
+                    "winget 공식 저장소 자동 설치 지원\n패키지 ID: " + ids,
+                    "Automated install via official winget repository\nPackage ID: " + ids
+                );
+            }
+            else if (t == "local-or-url")
+            {
+                SupportGroup = "NON_WINGET";
+                TypeBadge = AppLang.T("⚠ winget 미지원 · 수동/웹", "⚠ Manual / Web");
+                TypeBadgeBg = ThemeBrushes.ManualBadgeBg;
+                TypeBadgeBorder = ThemeBrushes.ManualBadgeBorder;
+                TypeBadgeFg = ThemeBrushes.ManualBadgeFg;
+                string pat = string.IsNullOrWhiteSpace(item.FilePattern) ? "*" : item.FilePattern;
+                BadgeTooltip = AppLang.T(
+                    "winget 미지원 항목 (installers 폴더 설치파일 실행 또는 공식 다운로드 웹페이지 열기)\n파일 패턴: " + pat,
+                    "Not on winget (runs local installer from installers\\ folder or opens official web page)\nFile pattern: " + pat
+                );
+            }
+            else
+            {
+                SupportGroup = "PKG_EXT";
+                if (t == "pip") TypeBadge = AppLang.T("pip 패키지 (자동)", "pip Bundle");
+                else if (t == "vscode-ext") TypeBadge = AppLang.T("VS Code 확장 (자동)", "VS Code Ext");
+                else TypeBadge = t;
+                TypeBadgeBg = ThemeBrushes.PkgBadgeBg;
+                TypeBadgeBorder = ThemeBrushes.PkgBadgeBorder;
+                TypeBadgeFg = ThemeBrushes.PkgBadgeFg;
+                BadgeTooltip = AppLang.T(
+                    "언어/에디터 전용 패키지 매니저(pip / VS Code CLI)로 무인 자동 설치되는 항목입니다.",
+                    "Automatically installed via language/editor CLI package manager (pip / VS Code)."
+                );
+            }
+        }
+
+        public void SetInstalledStatus(string ko, string en = null)
+        {
+            IsInstalled = true;
+            _statusKo = ko;
+            _statusEn = en ?? ko;
+            StatusText = AppLang.T(_statusKo, _statusEn);
+            StatusBg = ThemeBrushes.SuccessBg;
+            StatusFg = ThemeBrushes.SuccessFg;
+            StatusDot = ThemeBrushes.SuccessDot;
+        }
+
+        public void SetMissingStatus(string ko, string en = null)
+        {
+            IsInstalled = false;
+            _statusKo = ko;
+            _statusEn = en ?? ko;
+            StatusText = AppLang.T(_statusKo, _statusEn);
+            StatusBg = ThemeBrushes.NeutralBg;
+            StatusFg = ThemeBrushes.NeutralFg;
+            StatusDot = ThemeBrushes.NeutralDot;
+        }
+
+        public void SetWorkingStatus(string ko, string en = null)
+        {
+            _statusKo = ko;
+            _statusEn = en ?? ko;
+            StatusText = AppLang.T(_statusKo, _statusEn);
+            StatusBg = ThemeBrushes.InfoBg;
+            StatusFg = ThemeBrushes.InfoFg;
+            StatusDot = ThemeBrushes.InfoDot;
+        }
+
+        public void SetErrorStatus(string ko, string en = null)
+        {
+            _statusKo = ko;
+            _statusEn = en ?? ko;
+            StatusText = AppLang.T(_statusKo, _statusEn);
+            StatusBg = ThemeBrushes.ErrorBg;
+            StatusFg = ThemeBrushes.ErrorFg;
+            StatusDot = ThemeBrushes.ErrorDot;
+        }
+
+        public void SetNeutralStatus(string ko, string en = null)
+        {
+            _statusKo = ko;
+            _statusEn = en ?? ko;
+            StatusText = AppLang.T(_statusKo, _statusEn);
+            StatusBg = ThemeBrushes.NeutralBg;
+            StatusFg = ThemeBrushes.NeutralFg;
+            StatusDot = ThemeBrushes.NeutralDot;
+        }
+
+        private void OnPropertyChanged(string prop)
+        {
+            PropertyChangedEventHandler h = PropertyChanged;
+            if (h != null) h(this, new PropertyChangedEventArgs(prop));
+        }
+    }
+
+    public class CategoryNavItem : INotifyPropertyChanged
+    {
+        public event PropertyChangedEventHandler PropertyChanged;
+        public string Key { get; set; }
+        public string LabelKo { get; set; }
+        public string LabelEn { get; set; }
+        public string Label { get { return (AppLang.IsEn && !string.IsNullOrWhiteSpace(LabelEn)) ? LabelEn : LabelKo; } }
+        public int Count { get; set; }
+
+        public void RefreshLabel()
+        {
+            PropertyChangedEventHandler h = PropertyChanged;
+            if (h != null) h(this, new PropertyChangedEventArgs("Label"));
+        }
+
+        private bool _isSelected;
+        public bool IsSelected
+        {
+            get { return _isSelected; }
+            set
+            {
+                if (_isSelected != value)
+                {
+                    _isSelected = value;
+                    PropertyChangedEventHandler h = PropertyChanged;
+                    if (h != null) h(this, new PropertyChangedEventArgs("IsSelected"));
+                }
+            }
+        }
+    }
+
+    public static class ThemeBrushes
+    {
+        // ORCA Matte Charcoal & High-Contrast Monochrome Palette
+        public static readonly Brush SuccessBg = Freeze("#1F3026");
+        public static readonly Brush SuccessFg = Freeze("#86EFAC");
+        public static readonly Brush SuccessDot = Freeze("#4ADE80");
+
+        public static readonly Brush InfoBg = Freeze("#353842");
+        public static readonly Brush InfoFg = Freeze("#F2F2F2");
+        public static readonly Brush InfoDot = Freeze("#E5E5E5");
+
+        public static readonly Brush ErrorBg = Freeze("#3A2023");
+        public static readonly Brush ErrorFg = Freeze("#FCA5A5");
+        public static readonly Brush ErrorDot = Freeze("#F87171");
+
+        public static readonly Brush NeutralBg = Freeze("#2B2D33");
+        public static readonly Brush NeutralFg = Freeze("#A8ACB5");
+        public static readonly Brush NeutralDot = Freeze("#787C87");
+
+        public static readonly Brush WingetBadgeBg = Freeze("#2B2E36");
+        public static readonly Brush WingetBadgeBorder = Freeze("#484D5A");
+        public static readonly Brush WingetBadgeFg = Freeze("#E6E8EC");
+
+        public static readonly Brush ManualBadgeBg = Freeze("#382D1E");
+        public static readonly Brush ManualBadgeBorder = Freeze("#665030");
+        public static readonly Brush ManualBadgeFg = Freeze("#FCD34D");
+
+        public static readonly Brush PkgBadgeBg = Freeze("#2F2B3A");
+        public static readonly Brush PkgBadgeBorder = Freeze("#524A69");
+        public static readonly Brush PkgBadgeFg = Freeze("#D8B4FE");
+
+        public static readonly Brush ChipInactiveBg = Freeze("#33353D");
+        public static readonly Brush ChipInactiveBorder = Freeze("#464954");
+        public static readonly Brush ChipInactiveFg = Freeze("#B0B4BE");
+
+        public static readonly Brush ChipActiveBlueBg = Freeze("#E5E5E5");
+        public static readonly Brush ChipActiveBlueBorder = Freeze("#F5F5F5");
+        public static readonly Brush ChipActiveBlueFg = Freeze("#171717");
+
+        private static Brush Freeze(string hex)
+        {
+            SolidColorBrush b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
+            b.Freeze();
+            return b;
+        }
+    }
+
     public class StepResult
     {
         public bool Success;
         public string StatusText;
         public StepResult(bool success, string statusText)
         {
-            this.Success = success;
-            this.StatusText = statusText;
+            Success = success;
+            StatusText = statusText;
         }
     }
 
-    public class MainForm : Form
+    public static class SecurityValidator
+    {
+        private static readonly TimeSpan RegexGuardTimeout = TimeSpan.FromSeconds(1);
+        // 패키지/확장 ID: 영문·숫자·@로 시작해야 하며('-' 시작 플래그 인젝션 CWE-88 차단), 셸 메타문자 전면 금지
+        private static readonly Regex SafePackageIdRx = new Regex(@"^[A-Za-z0-9@][A-Za-z0-9._@/+-]{0,127}$", RegexOptions.Compiled, RegexGuardTimeout);
+        // 설치기 override 인자: 셸 메타문자(& | ; ` $ " ' < > 줄바꿈) 금지
+        private static readonly Regex SafeOverrideArgsRx = new Regex(@"^[A-Za-z0-9 ._+=-]{1,256}$", RegexOptions.Compiled, RegexGuardTimeout);
+        // winget 지원 여부 검색어: 한글·영문·숫자 및 일반 기호만 허용하고 '-'/'/' 시작 플래그 인젝션 및 따옴표·셸 메타문자 차단
+        private static readonly Regex SafeSearchQueryRx = new Regex(@"^[\p{L}\p{N} ._+@#()-]{1,64}$", RegexOptions.Compiled, RegexGuardTimeout);
+
+        public static bool IsSafeSearchQuery(string rawQuery, out string cleanQuery)
+        {
+            cleanQuery = null;
+            if (string.IsNullOrWhiteSpace(rawQuery)) return false;
+            string trimmed = rawQuery.Trim();
+            if (trimmed.Length == 0 || trimmed.Length > 64) return false;
+            if (trimmed[0] == '-' || trimmed[0] == '/') return false;
+            if (!SafeSearchQueryRx.IsMatch(trimmed)) return false;
+            cleanQuery = trimmed;
+            return true;
+        }
+
+        public static bool IsSafePackageId(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return false;
+            if (value.Contains("..")) return false;
+            return SafePackageIdRx.IsMatch(value);
+        }
+
+        public static bool IsSafeOverrideArgs(string value)
+        {
+            if (string.IsNullOrEmpty(value)) return true;
+            return SafeOverrideArgsRx.IsMatch(value);
+        }
+
+        public static bool IsSafeHttpsUrl(string rawUrl, out string normalizedUrl)
+        {
+            normalizedUrl = null;
+            if (string.IsNullOrWhiteSpace(rawUrl)) return false;
+            Uri uri;
+            if (!Uri.TryCreate(rawUrl.Trim(), UriKind.Absolute, out uri)) return false;
+            if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)) return false;
+            if (string.IsNullOrWhiteSpace(uri.Host)) return false;
+            normalizedUrl = uri.AbsoluteUri;
+            return true;
+        }
+
+        public static bool IsSafeFilePattern(string pattern)
+        {
+            if (string.IsNullOrWhiteSpace(pattern)) return false;
+            if (pattern.Contains("..") || pattern.Contains("\\") || pattern.Contains("/") || pattern.Contains(":"))
+            {
+                return false;
+            }
+            return pattern.Length <= 128;
+        }
+
+        public static bool IsSafePathEntry(string rawDir, out string expandedFullDir)
+        {
+            expandedFullDir = null;
+            if (string.IsNullOrWhiteSpace(rawDir)) return false;
+            if (rawDir.IndexOfAny(new char[] { ';', '"', '\r', '\n', '|', '&', '<', '>' }) >= 0) return false;
+            try
+            {
+                string exp = Environment.ExpandEnvironmentVariables(rawDir).Trim();
+                if (!Path.IsPathRooted(exp)) return false;
+                expandedFullDir = Path.GetFullPath(exp).TrimEnd('\\');
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static bool IsReparsePoint(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            try
+            {
+                if (!File.Exists(path) && !Directory.Exists(path)) return false;
+                FileAttributes attr = File.GetAttributes(path);
+                return (attr & FileAttributes.ReparsePoint) != 0;
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
+        public static void EnsureNotReparsePoint(string path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return;
+            if (!File.Exists(path) && !Directory.Exists(path)) return;
+            FileAttributes attr = File.GetAttributes(path);
+            if ((attr & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new InvalidOperationException("보안 오류: 심볼릭 링크 또는 정션(ReparsePoint) 경로는 허용되지 않습니다: " + path);
+            }
+        }
+
+        public static bool IsUnderProtectedProgramFiles(string dir)
+        {
+            if (string.IsNullOrWhiteSpace(dir)) return false;
+            try
+            {
+                string full = Path.GetFullPath(dir).TrimEnd('\\') + "\\";
+                string[] roots = new string[]
+                {
+                    Environment.GetEnvironmentVariable("ProgramW6432"),
+                    Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
+                    Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)
+                };
+                foreach (string r in roots)
+                {
+                    if (!string.IsNullOrWhiteSpace(r))
+                    {
+                        string normRoot = Path.GetFullPath(r).TrimEnd('\\') + "\\";
+                        if (full.StartsWith(normRoot, StringComparison.OrdinalIgnoreCase)) return true;
+                    }
+                }
+            }
+            catch { }
+            return false;
+        }
+
+        public static string ComputeFileSha256Hex(string filePath)
+        {
+            using (FileStream fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+            using (SHA256 sha = SHA256.Create())
+            {
+                byte[] hash = sha.ComputeHash(fs);
+                StringBuilder sb = new StringBuilder(hash.Length * 2);
+                foreach (byte b in hash) sb.Append(b.ToString("x2"));
+                return sb.ToString();
+            }
+        }
+
+        public static void RunSecuritySelfTests()
+        {
+            // 악성 입력 차단 검증
+            string[] badIds = new string[]
+            {
+                "pkg & calc.exe", "pkg;rm -rf", "--index-url=https://evil.example",
+                "-e", "../evil", "pkg\"quote", "pkg|whoami", "pkg`id`"
+            };
+            foreach (string bad in badIds)
+            {
+                if (IsSafePackageId(bad))
+                {
+                    throw new InvalidOperationException("Security self-test failed: unsafe package ID allowed: " + bad);
+                }
+            }
+
+            string norm;
+            string[] badUrls = new string[]
+            {
+                @"C:\Windows\System32\calc.exe", @"file:///C:/Windows/System32/cmd.exe",
+                @"\\attacker\share\payload.exe", "http://insecure.example.com", "javascript:alert(1)"
+            };
+            foreach (string bu in badUrls)
+            {
+                if (IsSafeHttpsUrl(bu, out norm))
+                {
+                    throw new InvalidOperationException("Security self-test failed: unsafe URL allowed: " + bu);
+                }
+            }
+
+            if (IsSafeFilePattern(@"..\..\Windows\System32\cmd.exe") || IsSafeFilePattern(@"sub\file.exe"))
+            {
+                throw new InvalidOperationException("Security self-test failed: unsafe filePattern allowed.");
+            }
+
+            // Program Files 경계 접두사 우회(C:\Program FilesEvil) 차단 검증
+            string pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            if (!string.IsNullOrWhiteSpace(pf))
+            {
+                if (!IsUnderProtectedProgramFiles(Path.Combine(pf, "BootBox")) ||
+                    IsUnderProtectedProgramFiles(pf.TrimEnd('\\') + "Evil\\BootBox"))
+                {
+                    throw new InvalidOperationException("Security self-test failed: Program Files boundary check broken.");
+                }
+            }
+
+            // Authenticode 서명 검사기 동작 검증 (미서명 자체 바이너리 판별)
+            string selfExe = System.Reflection.Assembly.GetExecutingAssembly().Location;
+            if (!string.IsNullOrWhiteSpace(selfExe) && File.Exists(selfExe))
+            {
+                bool selfSigned;
+                string signerSummary;
+                AuthenticodeVerifier.InspectFile(selfExe, out selfSigned, out signerSummary);
+                if (selfSigned || string.IsNullOrWhiteSpace(signerSummary))
+                {
+                    throw new InvalidOperationException("Security self-test failed: unsigned self binary misclassified.");
+                }
+            }
+
+            // 정상 입력 허용 검증
+            if (!IsSafePackageId("Microsoft.VCRedist.2015+.x64") ||
+                !IsSafePackageId("@anthropic-ai/claude-code") ||
+                !IsSafeHttpsUrl("https://www.easydsp.com", out norm) ||
+                !IsSafeFilePattern("*easyDSP*"))
+            {
+                throw new InvalidOperationException("Security self-test failed: valid inputs rejected.");
+            }
+
+            // winget 검색 쿼리 검증기 및 출력 파서 검증
+            string sq;
+            if (IsSafeSearchQuery("--help", out sq) ||
+                IsSafeSearchQuery("/?", out sq) ||
+                IsSafeSearchQuery("discord & calc.exe", out sq) ||
+                IsSafeSearchQuery("bad\"quote", out sq))
+            {
+                throw new InvalidOperationException("Security self-test failed: unsafe search query allowed.");
+            }
+            if (!IsSafeSearchQuery("Discord", out sq) ||
+                !IsSafeSearchQuery("카카오톡", out sq) ||
+                !IsSafeSearchQuery("Notepad++", out sq))
+            {
+                throw new InvalidOperationException("Security self-test failed: valid search query rejected.");
+            }
+
+            string sampleKo =
+                "   -\r   \\\r   |\r이름             장치 ID                       버전     일치\r\n" +
+                "----------------------------------------------------------------------------\r\n" +
+                "카카오톡         Kakao.KakaoTalk               25.2.1   Tag: kakaotalk\r\n" +
+                "Discord          Discord.Discord               1.0.9275 ProductCode: discord\r\n" +
+                "DiscordBotClient aiko-chan-ai.DiscordBotClient 3.10.7   Tag: discord\r\n";
+            List<WingetSearchItem> parsedKo = WingetSearchParser.ParseSearchOutput(sampleKo);
+            if (parsedKo.Count != 3 ||
+                parsedKo[0].PackageId != "Kakao.KakaoTalk" ||
+                parsedKo[0].Name != "카카오톡" ||
+                parsedKo[1].PackageId != "Discord.Discord" ||
+                parsedKo[1].Version != "1.0.9275" ||
+                parsedKo[2].Name != "DiscordBotClient" ||
+                parsedKo[2].PackageId != "aiko-chan-ai.DiscordBotClient" ||
+                parsedKo[2].Version != "3.10.7")
+            {
+                throw new InvalidOperationException("Security self-test failed: Korean winget search parser mismatch.");
+            }
+
+            List<WingetSearchItem> parsedEmpty = WingetSearchParser.ParseSearchOutput("입력 조건과 일치하는 패키지를 찾을 수 없습니다.");
+            if (parsedEmpty.Count != 0)
+            {
+                throw new InvalidOperationException("Security self-test failed: empty winget output should return 0 items.");
+            }
+        }
+    }
+
+    public class WingetSearchItem
+    {
+        public string Name { get; set; }
+        public string PackageId { get; set; }
+        public string Version { get; set; }
+    }
+
+    public static class WingetSearchParser
+    {
+        private static readonly Regex SeparatorLineRx = new Regex(@"^-{5,}\s*$", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+        private static readonly Regex MultiSpaceSplitRx = new Regex(@"\s{2,}", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+
+        private static int GetCharDisplayWidth(char c)
+        {
+            if (c < 0x1100) return 1;
+            // 한글 자모·음절 및 한중일 광폭 문자 영역 (콘솔 2칸 차지)
+            if ((c >= 0x1100 && c <= 0x11FF) ||
+                (c >= 0x2E80 && c <= 0xA4CF) ||
+                (c >= 0xAC00 && c <= 0xD7A3) ||
+                (c >= 0xF900 && c <= 0xFAFF) ||
+                (c >= 0xFE10 && c <= 0xFE6F) ||
+                (c >= 0xFF01 && c <= 0xFF60) ||
+                (c >= 0xFFE0 && c <= 0xFFE6))
+            {
+                return 2;
+            }
+            return 1;
+        }
+
+        private static List<int> ParseHeaderColumnStarts(string headerLine)
+        {
+            List<int> starts = new List<int>();
+            // 한국어 winget 헤더의 '장치 ID'처럼 컬럼명 내부 단일 공백(1칸)은 분리하지 않고 2칸 이상 공백만 컬럼 경계로 인식
+            int spaceRun = 2;
+            int col = 0;
+            for (int i = 0; i < headerLine.Length; i++)
+            {
+                char c = headerLine[i];
+                bool isWs = char.IsWhiteSpace(c);
+                if (!isWs)
+                {
+                    if (spaceRun >= 2)
+                    {
+                        starts.Add(col);
+                    }
+                    spaceRun = 0;
+                }
+                else
+                {
+                    spaceRun++;
+                }
+                col += GetCharDisplayWidth(c);
+            }
+            return starts;
+        }
+
+        private static string SliceByDisplayWidth(string line, int startCol, int endCol)
+        {
+            if (string.IsNullOrEmpty(line) || startCol < 0) return "";
+            StringBuilder sb = new StringBuilder();
+            int col = 0;
+            for (int i = 0; i < line.Length; i++)
+            {
+                char c = line[i];
+                int w = GetCharDisplayWidth(c);
+                if (endCol >= 0 && col >= endCol) break;
+                if (col + w > startCol)
+                {
+                    sb.Append(c);
+                }
+                col += w;
+            }
+            return sb.ToString().Trim();
+        }
+
+        public static List<WingetSearchItem> ParseSearchOutput(string rawOutput)
+        {
+            List<WingetSearchItem> results = new List<WingetSearchItem>();
+            if (string.IsNullOrWhiteSpace(rawOutput)) return results;
+
+            string[] rawLines = rawOutput.Split('\n');
+            List<string> lines = new List<string>(rawLines.Length);
+            foreach (string rl in rawLines)
+            {
+                string trimmedEnd = rl.TrimEnd('\r');
+                if (trimmedEnd.IndexOf('\r') >= 0)
+                {
+                    // winget 진행 스피너(\r 덮어쓰기) 처리: 마지막 비어있지 않은 세그먼트 선택
+                    string[] segs = trimmedEnd.Split('\r');
+                    string chosen = "";
+                    for (int s = segs.Length - 1; s >= 0; s--)
+                    {
+                        if (!string.IsNullOrWhiteSpace(segs[s]))
+                        {
+                            chosen = segs[s];
+                            break;
+                        }
+                    }
+                    lines.Add(chosen);
+                }
+                else
+                {
+                    lines.Add(trimmedEnd);
+                }
+            }
+
+            int sepIdx = -1;
+            for (int i = 1; i < lines.Count; i++)
+            {
+                if (SeparatorLineRx.IsMatch(lines[i]))
+                {
+                    sepIdx = i;
+                    break;
+                }
+            }
+            if (sepIdx <= 0) return results;
+
+            List<int> colStarts = ParseHeaderColumnStarts(lines[sepIdx - 1]);
+            int idStart = colStarts.Count >= 2 ? colStarts[1] : -1;
+            int verStart = colStarts.Count >= 3 ? colStarts[2] : -1;
+            int extraStart = colStarts.Count >= 4 ? colStarts[3] : -1;
+
+            for (int i = sepIdx + 1; i < lines.Count; i++)
+            {
+                string row = lines[i];
+                if (string.IsNullOrWhiteSpace(row)) continue;
+                string rowTrim = row.Trim();
+                if (rowTrim.StartsWith("<") || SeparatorLineRx.IsMatch(rowTrim)) continue;
+
+                string name = "";
+                string id = "";
+                string ver = "";
+
+                if (idStart > 0)
+                {
+                    name = SliceByDisplayWidth(row, 0, idStart);
+                    id = SliceByDisplayWidth(row, idStart, verStart);
+                    ver = verStart > 0 ? SliceByDisplayWidth(row, verStart, extraStart) : "";
+                }
+
+                // 컬럼 슬라이싱 결과 ID에 공백이 섞였거나 비어있으면 2칸 이상 공백 분리 폴백
+                if (string.IsNullOrWhiteSpace(id) || id.IndexOf(' ') >= 0)
+                {
+                    string[] parts = MultiSpaceSplitRx.Split(rowTrim);
+                    if (parts.Length >= 2)
+                    {
+                        name = parts[0].Trim();
+                        id = parts[1].Trim();
+                        ver = parts.Length >= 3 ? parts[2].Trim() : "";
+                    }
+                }
+
+                id = id.Trim().TrimEnd('\u2026');
+                if (string.IsNullOrWhiteSpace(name) || !SecurityValidator.IsSafePackageId(id))
+                {
+                    continue;
+                }
+
+                results.Add(new WingetSearchItem
+                {
+                    Name = name,
+                    PackageId = id,
+                    Version = string.IsNullOrWhiteSpace(ver) ? "-" : ver
+                });
+            }
+
+            return results;
+        }
+    }
+
+    public static class AuthenticodeVerifier
+    {
+        private static readonly Guid WinTrustActionGenericVerifyV2 = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
+        private const uint WTD_UI_NONE = 2;
+        private const uint WTD_REVOKE_NONE = 0;
+        private const uint WTD_CHOICE_FILE = 1;
+        private const uint WTD_STATEACTION_VERIFY = 1;
+        private const uint WTD_STATEACTION_CLOSE = 2;
+        private const uint WTD_CACHE_ONLY_URL_RETRIEVAL = 0x00001000;
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct WINTRUST_FILE_INFO
+        {
+            public uint cbStruct;
+            [MarshalAs(UnmanagedType.LPWStr)]
+            public string pcwszFilePath;
+            public IntPtr hFile;
+            public IntPtr pgKnownSubject;
+        }
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        private struct WINTRUST_DATA
+        {
+            public uint cbStruct;
+            public IntPtr pPolicyCallbackData;
+            public IntPtr pSIPClientData;
+            public uint dwUIChoice;
+            public uint fdwRevocationChecks;
+            public uint dwUnionChoice;
+            public IntPtr pFile;
+            public uint dwStateAction;
+            public IntPtr hWVTStateData;
+            public IntPtr pwszURLReference;
+            public uint dwProvFlags;
+            public uint dwUIContext;
+            public IntPtr pSignatureSettings;
+        }
+
+        [DllImport("wintrust.dll", ExactSpelling = true, SetLastError = false, CharSet = CharSet.Unicode)]
+        private static extern uint WinVerifyTrust(IntPtr hwnd, [MarshalAs(UnmanagedType.LPStruct)] Guid pgActionID, ref WINTRUST_DATA pWVTData);
+
+        public static void InspectFile(string filePath, out bool isSignedAndValid, out string summary)
+        {
+            isSignedAndValid = false;
+            summary = "미서명 또는 서명 확인 불가 (출처 직접 확인 필요)";
+            if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return;
+
+            WINTRUST_FILE_INFO fileInfo = new WINTRUST_FILE_INFO();
+            fileInfo.cbStruct = (uint)Marshal.SizeOf(typeof(WINTRUST_FILE_INFO));
+            fileInfo.pcwszFilePath = filePath;
+            fileInfo.hFile = IntPtr.Zero;
+            fileInfo.pgKnownSubject = IntPtr.Zero;
+
+            IntPtr pFileInfo = IntPtr.Zero;
+            WINTRUST_DATA wvtData = new WINTRUST_DATA();
+            bool stateOpened = false;
+
+            try
+            {
+                pFileInfo = Marshal.AllocHGlobal(Marshal.SizeOf(typeof(WINTRUST_FILE_INFO)));
+                Marshal.StructureToPtr(fileInfo, pFileInfo, false);
+
+                wvtData.cbStruct = (uint)Marshal.SizeOf(typeof(WINTRUST_DATA));
+                wvtData.dwUIChoice = WTD_UI_NONE;
+                wvtData.fdwRevocationChecks = WTD_REVOKE_NONE;
+                wvtData.dwUnionChoice = WTD_CHOICE_FILE;
+                wvtData.pFile = pFileInfo;
+                wvtData.dwStateAction = WTD_STATEACTION_VERIFY;
+                wvtData.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL;
+
+                uint status = WinVerifyTrust(new IntPtr(-1), WinTrustActionGenericVerifyV2, ref wvtData);
+                stateOpened = true;
+
+                if (status == 0)
+                {
+                    isSignedAndValid = true;
+                    string publisher = "신뢰된 게시자";
+                    try
+                    {
+                        X509Certificate rawCert = X509Certificate.CreateFromSignedFile(filePath);
+                        X509Certificate2 cert2 = new X509Certificate2(rawCert);
+                        string simple = cert2.GetNameInfo(X509NameType.SimpleName, false);
+                        if (!string.IsNullOrWhiteSpace(simple)) publisher = simple.Trim();
+                    }
+                    catch { }
+                    summary = "유효한 디지털 서명 확인됨 (" + publisher + ")";
+                }
+            }
+            catch
+            {
+                isSignedAndValid = false;
+                summary = "서명 확인 중 오류 (미서명으로 간주)";
+            }
+            finally
+            {
+                if (stateOpened)
+                {
+                    try
+                    {
+                        wvtData.dwStateAction = WTD_STATEACTION_CLOSE;
+                        WinVerifyTrust(new IntPtr(-1), WinTrustActionGenericVerifyV2, ref wvtData);
+                    }
+                    catch { }
+                }
+                if (pFileInfo != IntPtr.Zero)
+                {
+                    Marshal.DestroyStructure(pFileInfo, typeof(WINTRUST_FILE_INFO));
+                    Marshal.FreeHGlobal(pFileInfo);
+                }
+            }
+        }
+    }
+
+    public static class NativeDwm
+    {
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int attrValue, int attrSize);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+
+        private const int SW_RESTORE = 9;
+
+        public static void ApplyDarkTitleBar(Window window, int bgrCaptionColor)
+        {
+            try
+            {
+                IntPtr hwnd = new WindowInteropHelper(window).Handle;
+                if (hwnd == IntPtr.Zero) return;
+                int dark = 1;
+                DwmSetWindowAttribute(hwnd, 20, ref dark, sizeof(int));
+                DwmSetWindowAttribute(hwnd, 19, ref dark, sizeof(int));
+                int cap = bgrCaptionColor;
+                DwmSetWindowAttribute(hwnd, 35, ref cap, sizeof(int));
+            }
+            catch { }
+        }
+
+        public static void ActivateExistingProcessWindow(string processName)
+        {
+            try
+            {
+                int selfId = Process.GetCurrentProcess().Id;
+                Process[] procs = Process.GetProcessesByName(processName);
+                foreach (Process p in procs)
+                {
+                    try
+                    {
+                        if (p.Id != selfId && p.MainWindowHandle != IntPtr.Zero)
+                        {
+                            ShowWindowAsync(p.MainWindowHandle, SW_RESTORE);
+                            SetForegroundWindow(p.MainWindowHandle);
+                            break;
+                        }
+                    }
+                    catch { }
+                    finally { p.Dispose(); }
+                }
+            }
+            catch { }
+        }
+    }
+
+    public class MainWindowController
     {
         private readonly string _appDir;
         private readonly string _dataDir;
@@ -60,468 +1213,1182 @@ namespace BootBox
         private readonly string _logsDir;
         private readonly string _currentLogFile;
         private readonly bool _dryRun;
-        private readonly float _dpiScale;
 
-        private List<AppItem> _appItems;
+        public Window Window { get; private set; }
+
+        private readonly List<AppCardModel> _allCards = new List<AppCardModel>();
+        private readonly ObservableCollection<AppCardModel> _visibleCards = new ObservableCollection<AppCardModel>();
+        private readonly ObservableCollection<CategoryNavItem> _categories = new ObservableCollection<CategoryNavItem>();
+
+        private string _selectedCategoryKey = "__ALL__";
+        private string _supportFilter = "ALL";
+        private string _searchQuery = "";
         private volatile bool _isInstalling;
         private volatile bool _cancelRequested;
+        private bool _logVisible;
 
-        private ListView _listView;
-        private Label _lblCount;
-        private Label _lblStatus;
+        private ItemsControl _navList;
+        private ItemsControl _cardList;
+        private Button _btnLangMain;
+        private TextBlock _lblCatHeader;
+        private TextBlock _lblFilterCaption;
+        private TextBlock _lblProgressCaption;
+        private TextBox _txtSearch;
+        private TextBlock _lblSearchPlaceholder;
+        private Button _btnFilterAll;
+        private Button _btnFilterWinget;
+        private Button _btnFilterManual;
+        private Button _btnFilterPkgExt;
+        private TextBlock _lblEmptyFilterState;
+        private TextBlock _lblStatus;
+        private int _lastScanInstalled = -1;
+        private TextBlock _lblSelectedCount;
+        private TextBlock _lblSidebarSummary;
+        private TextBlock _lblSidebarDetail;
+        private ProgressBar _sidebarMiniBar;
         private ProgressBar _progressBar;
+        private TextBlock _lblProgressPct;
         private Button _btnStart;
         private Button _btnCancel;
         private Button _btnSelectAll;
         private Button _btnUnselectAll;
         private Button _btnSelectMissing;
-        private Button _btnScanStatus;
-        private Button _btnOpenInstallers;
+        private Button _btnRefresh;
+        private Button _btnInstallers;
         private Button _btnEditJson;
+        private Button _btnToggleLog;
+        private Border _logContainer;
         private TextBox _txtLog;
 
-        public MainForm(bool dryRun)
+        private const string MainWindowXaml = @"
+<Window xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
+        xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'
+        Title='BootBox'
+        Width='1180' Height='760' MinWidth='960' MinHeight='580'
+        WindowStartupLocation='CenterScreen'
+        Background='#292C33'
+        Foreground='#F2F2F2'
+        FontFamily='Segoe UI Variable Text, Segoe UI, Malgun Gothic'
+        TextOptions.TextFormattingMode='Display'
+        UseLayoutRounding='True'
+        SnapsToDevicePixels='True'>
+
+  <Window.Resources>
+    <!-- ORCA Signature Off-White Primary CTA Button -->
+    <Style x:Key='PrimaryBtn' TargetType='Button'>
+      <Setter Property='Background' Value='#E5E5E5'/>
+      <Setter Property='Foreground' Value='#171717'/>
+      <Setter Property='FontWeight' Value='SemiBold'/>
+      <Setter Property='FontSize' Value='13'/>
+      <Setter Property='Padding' Value='18,9'/>
+      <Setter Property='Cursor' Value='Hand'/>
+      <Setter Property='BorderThickness' Value='0'/>
+      <Setter Property='Template'>
+        <Setter.Value>
+          <ControlTemplate TargetType='Button'>
+            <Border x:Name='bd' Background='{TemplateBinding Background}' CornerRadius='8' Padding='{TemplateBinding Padding}'>
+              <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property='IsMouseOver' Value='True'>
+                <Setter TargetName='bd' Property='Background' Value='#FFFFFF'/>
+              </Trigger>
+              <Trigger Property='IsPressed' Value='True'>
+                <Setter TargetName='bd' Property='Background' Value='#CCCCCC'/>
+              </Trigger>
+              <Trigger Property='IsEnabled' Value='False'>
+                <Setter TargetName='bd' Property='Background' Value='#3A3C42'/>
+                <Setter Property='Foreground' Value='#787B82'/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- ORCA Charcoal Secondary Button -->
+    <Style x:Key='SubtleBtn' TargetType='Button'>
+      <Setter Property='Background' Value='#34363E'/>
+      <Setter Property='Foreground' Value='#E4E4E7'/>
+      <Setter Property='BorderBrush' Value='#484B55'/>
+      <Setter Property='BorderThickness' Value='1'/>
+      <Setter Property='FontSize' Value='12'/>
+      <Setter Property='FontWeight' Value='Medium'/>
+      <Setter Property='Padding' Value='12,6'/>
+      <Setter Property='Cursor' Value='Hand'/>
+      <Setter Property='Template'>
+        <Setter.Value>
+          <ControlTemplate TargetType='Button'>
+            <Border x:Name='bd' Background='{TemplateBinding Background}'
+                    BorderBrush='{TemplateBinding BorderBrush}'
+                    BorderThickness='{TemplateBinding BorderThickness}'
+                    CornerRadius='7' Padding='{TemplateBinding Padding}'>
+              <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property='IsMouseOver' Value='True'>
+                <Setter TargetName='bd' Property='Background' Value='#40434D'/>
+                <Setter TargetName='bd' Property='BorderBrush' Value='#5F6370'/>
+                <Setter Property='Foreground' Value='#FFFFFF'/>
+              </Trigger>
+              <Trigger Property='IsPressed' Value='True'>
+                <Setter TargetName='bd' Property='Background' Value='#2C2E35'/>
+              </Trigger>
+              <Trigger Property='IsEnabled' Value='False'>
+                <Setter TargetName='bd' Property='Opacity' Value='0.42'/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- Sidebar Ghost Action Button -->
+    <Style x:Key='SidebarActionBtn' TargetType='Button'>
+      <Setter Property='Background' Value='Transparent'/>
+      <Setter Property='Foreground' Value='#B8B8B8'/>
+      <Setter Property='FontSize' Value='12.5'/>
+      <Setter Property='Padding' Value='11,8'/>
+      <Setter Property='HorizontalContentAlignment' Value='Left'/>
+      <Setter Property='Cursor' Value='Hand'/>
+      <Setter Property='Template'>
+        <Setter.Value>
+          <ControlTemplate TargetType='Button'>
+            <Border x:Name='bd' Background='{TemplateBinding Background}' CornerRadius='7' Padding='{TemplateBinding Padding}'>
+              <ContentPresenter HorizontalAlignment='{TemplateBinding HorizontalContentAlignment}' VerticalAlignment='Center'/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property='IsMouseOver' Value='True'>
+                <Setter TargetName='bd' Property='Background' Value='#363636'/>
+                <Setter Property='Foreground' Value='#FFFFFF'/>
+              </Trigger>
+              <Trigger Property='IsEnabled' Value='False'>
+                <Setter TargetName='bd' Property='Opacity' Value='0.45'/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- Support Classification Filter Chip Button -->
+    <Style x:Key='FilterChipBtn' TargetType='Button'>
+      <Setter Property='Background' Value='#33353D'/>
+      <Setter Property='Foreground' Value='#B0B4BE'/>
+      <Setter Property='BorderBrush' Value='#464954'/>
+      <Setter Property='BorderThickness' Value='1'/>
+      <Setter Property='FontSize' Value='11.8'/>
+      <Setter Property='FontWeight' Value='Medium'/>
+      <Setter Property='Padding' Value='12,5'/>
+      <Setter Property='Margin' Value='0,0,7,0'/>
+      <Setter Property='Cursor' Value='Hand'/>
+      <Setter Property='Template'>
+        <Setter.Value>
+          <ControlTemplate TargetType='Button'>
+            <Border x:Name='bd' Background='{TemplateBinding Background}'
+                    BorderBrush='{TemplateBinding BorderBrush}'
+                    BorderThickness='{TemplateBinding BorderThickness}'
+                    CornerRadius='13' Padding='{TemplateBinding Padding}'>
+              <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property='IsMouseOver' Value='True'>
+                <Setter TargetName='bd' Property='BorderBrush' Value='#787D8C'/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- ORCA Monochrome Thin ProgressBar -->
+    <Style x:Key='ModernProgressBar' TargetType='ProgressBar'>
+      <Setter Property='Height' Value='8'/>
+      <Setter Property='Background' Value='#1D1E22'/>
+      <Setter Property='Foreground' Value='#E5E5E5'/>
+      <Setter Property='Template'>
+        <Setter.Value>
+          <ControlTemplate TargetType='ProgressBar'>
+            <Grid x:Name='TemplateRoot'>
+              <Border x:Name='PART_Track' Background='{TemplateBinding Background}' CornerRadius='4'/>
+              <Border x:Name='PART_Indicator' HorizontalAlignment='Left' CornerRadius='4'>
+                <Border.Background>
+                  <LinearGradientBrush StartPoint='0,0' EndPoint='1,0'>
+                    <GradientStop Color='#CFCFCF' Offset='0'/>
+                    <GradientStop Color='#FFFFFF' Offset='1'/>
+                  </LinearGradientBrush>
+                </Border.Background>
+              </Border>
+            </Grid>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- Slim Neutral Dark ScrollBar -->
+    <Style TargetType='ScrollBar'>
+      <Setter Property='Width' Value='8'/>
+      <Setter Property='MinWidth' Value='8'/>
+      <Setter Property='Background' Value='Transparent'/>
+      <Setter Property='Template'>
+        <Setter.Value>
+          <ControlTemplate TargetType='ScrollBar'>
+            <Grid Background='Transparent' Margin='2,2,0,2'>
+              <Track x:Name='PART_Track' IsDirectionReversed='True'>
+                <Track.Thumb>
+                  <Thumb>
+                    <Thumb.Template>
+                      <ControlTemplate TargetType='Thumb'>
+                        <Border x:Name='thumbBd' Background='#454852' CornerRadius='4'/>
+                        <ControlTemplate.Triggers>
+                          <Trigger Property='IsMouseOver' Value='True'>
+                            <Setter TargetName='thumbBd' Property='Background' Value='#636775'/>
+                          </Trigger>
+                        </ControlTemplate.Triggers>
+                      </ControlTemplate>
+                    </Thumb.Template>
+                  </Thumb>
+                </Track.Thumb>
+              </Track>
+            </Grid>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <!-- App Card CheckBox (ORCA Surface #34363E / Monochrome Checkmark) -->
+    <Style x:Key='AppCardCheckBox' TargetType='CheckBox'>
+      <Setter Property='Cursor' Value='Hand'/>
+      <Setter Property='Margin' Value='0,0,0,7'/>
+      <Setter Property='Template'>
+        <Setter.Value>
+          <ControlTemplate TargetType='CheckBox'>
+            <Border x:Name='cardBd'
+                    Background='#33363E'
+                    BorderBrush='#434752'
+                    BorderThickness='1'
+                    CornerRadius='10'
+                    Padding='14,11'>
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width='Auto'/>
+                  <ColumnDefinition Width='*'/>
+                  <ColumnDefinition Width='Auto'/>
+                </Grid.ColumnDefinitions>
+
+                <!-- Custom Rounded Checkbox Indicator -->
+                <Border x:Name='chkBox'
+                        Grid.Column='0'
+                        Width='20' Height='20'
+                        CornerRadius='5'
+                        Background='#24262C'
+                        BorderBrush='#565A66'
+                        BorderThickness='1.5'
+                        VerticalAlignment='Center'
+                        Margin='0,0,14,0'>
+                  <Path x:Name='chkMark'
+                        Data='M 4,10 L 8,14 L 15,6'
+                        Stroke='#171717'
+                        StrokeThickness='2.3'
+                        StrokeStartLineCap='Round'
+                        StrokeEndLineCap='Round'
+                        StrokeLineJoin='Round'
+                        Visibility='Collapsed'/>
+                </Border>
+
+                <!-- Title & Description -->
+                <StackPanel Grid.Column='1' VerticalAlignment='Center' Margin='0,0,12,0'>
+                  <TextBlock Text='{Binding Name}'
+                             FontSize='13.5'
+                             FontWeight='SemiBold'
+                             Foreground='#F3F4F6'
+                             TextTrimming='CharacterEllipsis'/>
+                  <TextBlock Text='{Binding Description}'
+                             FontSize='11.8'
+                             Foreground='#A6AAB4'
+                             Margin='0,3,0,0'
+                             TextTrimming='CharacterEllipsis'/>
+                </StackPanel>
+
+                <!-- Right Pill Badges -->
+                <StackPanel Grid.Column='2' Orientation='Horizontal' VerticalAlignment='Center'>
+                  <!-- Method / winget Support Pill -->
+                  <Border Background='{Binding TypeBadgeBg}' BorderBrush='{Binding TypeBadgeBorder}' ToolTip='{Binding BadgeTooltip}' BorderThickness='1' CornerRadius='11' Padding='9,3' Margin='0,0,8,0' VerticalAlignment='Center'>
+                    <TextBlock Text='{Binding TypeBadge}' FontSize='11' Foreground='{Binding TypeBadgeFg}' FontWeight='SemiBold'/>
+                  </Border>
+                  <!-- Status Pill -->
+                  <Border Background='{Binding StatusBg}' CornerRadius='11' Padding='10,3' MinWidth='78' VerticalAlignment='Center'>
+                    <StackPanel Orientation='Horizontal' HorizontalAlignment='Center' VerticalAlignment='Center'>
+                      <Ellipse Width='6' Height='6' Fill='{Binding StatusDot}' Margin='0,0,6,0' VerticalAlignment='Center'/>
+                      <TextBlock Text='{Binding StatusText}' FontSize='11.2' FontWeight='SemiBold' Foreground='{Binding StatusFg}' VerticalAlignment='Center'/>
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </Grid>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property='IsChecked' Value='True'>
+                <Setter TargetName='chkBox' Property='Background' Value='#E5E5E5'/>
+                <Setter TargetName='chkBox' Property='BorderBrush' Value='#F5F5F5'/>
+                <Setter TargetName='chkMark' Property='Visibility' Value='Visible'/>
+                <Setter TargetName='cardBd' Property='BorderBrush' Value='#585C69'/>
+                <Setter TargetName='cardBd' Property='Background' Value='#373A43'/>
+              </Trigger>
+              <Trigger Property='IsMouseOver' Value='True'>
+                <Setter TargetName='cardBd' Property='Background' Value='#3D404A'/>
+                <Setter TargetName='cardBd' Property='BorderBrush' Value='#787D8C'/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+
+  <Grid>
+    <Grid.ColumnDefinitions>
+      <ColumnDefinition Width='252'/>
+      <ColumnDefinition Width='*'/>
+    </Grid.ColumnDefinitions>
+
+    <!-- LEFT SIDEBAR (ORCA #2A2A2A) -->
+    <Border Grid.Column='0' Background='#2A2A2A' BorderBrush='#3D3D3D' BorderThickness='0,0,1,0'>
+      <Grid Margin='14,18,14,16'>
+        <Grid.RowDefinitions>
+          <RowDefinition Height='Auto'/>
+          <RowDefinition Height='*'/>
+          <RowDefinition Height='Auto'/>
+          <RowDefinition Height='Auto'/>
+        </Grid.RowDefinitions>
+
+        <!-- Brand Logo + Live KO/EN Toggle -->
+        <Grid Grid.Row='0' Margin='2,0,0,18'>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width='Auto'/>
+            <ColumnDefinition Width='*'/>
+            <ColumnDefinition Width='Auto'/>
+          </Grid.ColumnDefinitions>
+          <Border Grid.Column='0' Width='36' Height='36' CornerRadius='9' Margin='0,0,10,0' BorderBrush='#525252' BorderThickness='1'>
+            <Border.Background>
+              <LinearGradientBrush StartPoint='0,0' EndPoint='1,1'>
+                <GradientStop Color='#3A3A3C' Offset='0'/>
+                <GradientStop Color='#1E1E20' Offset='1'/>
+              </LinearGradientBrush>
+            </Border.Background>
+            <Path Data='M 18,9 L 18,21 M 13,16 L 18,21 L 23,16 M 10,21 L 10,26 L 26,26 L 26,21'
+                  Stroke='#F2F2F2' StrokeThickness='2.2' StrokeStartLineCap='Round' StrokeEndLineCap='Round' StrokeLineJoin='Round'/>
+          </Border>
+          <StackPanel Grid.Column='1' VerticalAlignment='Center'>
+            <TextBlock Text='BootBox' FontSize='16.5' FontWeight='Bold' Foreground='#F5F5F5'/>
+            <TextBlock Text='Dev Setup' FontSize='11' Foreground='#8E8E8E' Margin='0,1,0,0'/>
+          </StackPanel>
+          <Button x:Name='BtnLangMain' Grid.Column='2' Style='{StaticResource SubtleBtn}' Content='KO | EN' Padding='8,4' FontSize='11' VerticalAlignment='Center'/>
+        </Grid>
+
+        <!-- Category Navigation (ORCA #3C3C3C Selected Item) -->
+        <ScrollViewer Grid.Row='1' VerticalScrollBarVisibility='Auto'>
+          <StackPanel>
+            <TextBlock x:Name='LblCatHeader' Text='카테고리' FontSize='11' FontWeight='SemiBold' Foreground='#8E8E8E' Margin='8,0,0,8'/>
+            <ItemsControl x:Name='NavList'>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Button Tag='{Binding Key}' Click='OnCategoryClick' Cursor='Hand' Margin='0,0,0,3'>
+                    <Button.Template>
+                      <ControlTemplate TargetType='Button'>
+                        <Border x:Name='navBd' Background='Transparent' CornerRadius='7' Padding='10,7'>
+                          <Grid>
+                            <Grid.ColumnDefinitions>
+                              <ColumnDefinition Width='*'/>
+                              <ColumnDefinition Width='Auto'/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock x:Name='navTxt' Text='{Binding Label}' FontSize='12.5' Foreground='#B0B0B0' VerticalAlignment='Center' TextTrimming='CharacterEllipsis'/>
+                            <Border x:Name='cntBd' Grid.Column='1' Background='#343434' CornerRadius='9' Padding='7,1' Margin='6,0,0,0' VerticalAlignment='Center'>
+                              <TextBlock x:Name='cntTxt' Text='{Binding Count}' FontSize='10.8' FontWeight='SemiBold' Foreground='#8E8E8E'/>
+                            </Border>
+                          </Grid>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                          <DataTrigger Binding='{Binding IsSelected}' Value='True'>
+                            <Setter TargetName='navBd' Property='Background' Value='#3C3C3C'/>
+                            <Setter TargetName='navTxt' Property='Foreground' Value='#F5F5F5'/>
+                            <Setter TargetName='navTxt' Property='FontWeight' Value='SemiBold'/>
+                            <Setter TargetName='cntBd' Property='Background' Value='#E5E5E5'/>
+                            <Setter TargetName='cntTxt' Property='Foreground' Value='#171717'/>
+                          </DataTrigger>
+                          <Trigger Property='IsMouseOver' Value='True'>
+                            <Setter TargetName='navBd' Property='Background' Value='#353535'/>
+                          </Trigger>
+                        </ControlTemplate.Triggers>
+                      </ControlTemplate>
+                    </Button.Template>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </ScrollViewer>
+
+        <!-- Sidebar Utility Actions -->
+        <StackPanel Grid.Row='2' Margin='0,12,0,12'>
+          <Border Height='1' Background='#3B3B3B' Margin='4,0,4,10'/>
+          <Button x:Name='BtnRefresh' Style='{StaticResource SidebarActionBtn}' Content='↻   설치 상태 새로고침'/>
+          <Button x:Name='BtnInstallers' Style='{StaticResource SidebarActionBtn}' Content='📁   installers 폴더 열기'/>
+          <Button x:Name='BtnEditJson' Style='{StaticResource SidebarActionBtn}' Content='✎   목록 편집 · winget 확인'/>
+          <Button x:Name='BtnToggleLog' Style='{StaticResource SidebarActionBtn}' Content='▸   상세 로그 보기'/>
+        </StackPanel>
+
+        <!-- Sidebar Mini Summary Card (ORCA #353535) -->
+        <Border Grid.Row='3' Background='#353535' BorderBrush='#474747' BorderThickness='1' CornerRadius='10' Padding='12,10'>
+          <StackPanel>
+            <Grid>
+              <TextBlock x:Name='LblSidebarSummary' Text='설치 현황' FontSize='12' FontWeight='SemiBold' Foreground='#EAEAEA'/>
+              <TextBlock x:Name='LblSidebarDetail' Text='0 / 0' FontSize='11.5' FontWeight='SemiBold' Foreground='#E5E5E5' HorizontalAlignment='Right'/>
+            </Grid>
+            <ProgressBar x:Name='SidebarMiniBar' Style='{StaticResource ModernProgressBar}' Height='5' Margin='0,8,0,0' Minimum='0' Maximum='100' Value='0'/>
+          </StackPanel>
+        </Border>
+      </Grid>
+    </Border>
+
+    <!-- RIGHT MAIN CONTENT (ORCA #292C33) -->
+    <Grid Grid.Column='1' Background='#292C33'>
+      <Grid.RowDefinitions>
+        <RowDefinition Height='Auto'/>
+        <RowDefinition Height='Auto'/>
+        <RowDefinition Height='Auto'/>
+        <RowDefinition Height='*'/>
+        <RowDefinition Height='Auto'/>
+        <RowDefinition Height='Auto'/>
+      </Grid.RowDefinitions>
+
+      <!-- Row 0: Search & Quick Filter Bar -->
+      <Border Grid.Row='0' Padding='22,16,22,10' Background='#292C33'>
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width='*'/>
+            <ColumnDefinition Width='Auto'/>
+          </Grid.ColumnDefinitions>
+
+          <!-- Rounded Search Input (ORCA #343434) -->
+          <Border Grid.Column='0' Background='#34363E' BorderBrush='#474B56' BorderThickness='1' CornerRadius='8' Padding='11,0' Height='36' Margin='0,0,12,0'>
+            <Grid VerticalAlignment='Center'>
+              <TextBlock x:Name='LblSearchPlaceholder' Text='🔍  프로그램, CLI, 패키지 검색...' Foreground='#8E929E' FontSize='12.5' VerticalAlignment='Center' IsHitTestVisible='False'/>
+              <TextBox x:Name='TxtSearch' Background='Transparent' Foreground='#F2F2F2' CaretBrush='#E5E5E5' BorderThickness='0' FontSize='12.5' VerticalAlignment='Center'/>
+            </Grid>
+          </Border>
+
+          <!-- Quick Selection Buttons -->
+          <StackPanel Grid.Column='1' Orientation='Horizontal' VerticalAlignment='Center'>
+            <Button x:Name='BtnSelectAll' Style='{StaticResource SubtleBtn}' Content='전체 선택' Margin='0,0,6,0'/>
+            <Button x:Name='BtnUnselectAll' Style='{StaticResource SubtleBtn}' Content='전체 해제' Margin='0,0,6,0'/>
+            <Button x:Name='BtnSelectMissing' Style='{StaticResource SubtleBtn}' Content='미설치만 선택'/>
+          </StackPanel>
+        </Grid>
+      </Border>
+
+      <!-- Row 1: winget Support Classification Filter Chips -->
+      <Border Grid.Row='1' Padding='22,0,22,10' Background='#292C33'>
+        <StackPanel Orientation='Horizontal' VerticalAlignment='Center'>
+          <TextBlock x:Name='LblFilterCaption' Text='지원 분류:' FontSize='11.5' FontWeight='SemiBold' Foreground='#969AA6' VerticalAlignment='Center' Margin='2,0,10,0'/>
+          <Button x:Name='BtnFilterAll' Style='{StaticResource FilterChipBtn}' Content='전체 (0)'/>
+          <Button x:Name='BtnFilterWinget' Style='{StaticResource FilterChipBtn}' Content='✓ winget 지원 (0)'/>
+          <Button x:Name='BtnFilterManual' Style='{StaticResource FilterChipBtn}' Content='⚠ winget 미지원 · 수동/웹 (0)'/>
+          <Button x:Name='BtnFilterPkgExt' Style='{StaticResource FilterChipBtn}' Content='패키지 · 확장 자동 (0)' Margin='0'/>
+        </StackPanel>
+      </Border>
+
+      <!-- Row 2: Meta Bar right above list box -->
+      <Grid Grid.Row='2' Margin='24,0,24,8'>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width='*'/>
+          <ColumnDefinition Width='Auto'/>
+        </Grid.ColumnDefinitions>
+        <TextBlock x:Name='LblStatus' Grid.Column='0' Text='설치할 항목을 확인한 뒤 하단의 [선택 항목 설치 시작]을 클릭하세요.' FontSize='12.2' Foreground='#B0B4BE' VerticalAlignment='Center' TextTrimming='CharacterEllipsis'/>
+        <TextBlock x:Name='LblSelectedCount' Grid.Column='1' Text='선택됨: 0 / 0개' FontSize='12.5' FontWeight='SemiBold' Foreground='#EAEAEA' VerticalAlignment='Center' Margin='12,0,0,0'/>
+      </Grid>
+
+      <!-- Row 3: Modern Card List -->
+      <Grid Grid.Row='3'>
+        <ScrollViewer VerticalScrollBarVisibility='Auto' Padding='22,0,18,8'>
+          <ItemsControl x:Name='CardList'>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate>
+                <CheckBox Style='{StaticResource AppCardCheckBox}' IsChecked='{Binding IsChecked, Mode=TwoWay}'/>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+        </ScrollViewer>
+        <TextBlock x:Name='LblEmptyFilterState'
+                   Text='선택한 분류 또는 검색 조건에 해당하는 항목이 없습니다.'
+                   FontSize='13'
+                   Foreground='#8E929E'
+                   HorizontalAlignment='Center'
+                   VerticalAlignment='Center'
+                   Visibility='Collapsed'
+                   IsHitTestVisible='False'/>
+      </Grid>
+
+      <!-- Row 4: Collapsible Log Drawer (ORCA Right Panel #171717) -->
+      <Border x:Name='LogContainer' Grid.Row='4' Visibility='Collapsed' Height='150' Margin='22,4,22,8' Background='#171717' BorderBrush='#3D3D3D' BorderThickness='1' CornerRadius='8' Padding='8'>
+        <TextBox x:Name='TxtLog' Background='Transparent' Foreground='#D4D4D8' BorderThickness='0' FontFamily='Consolas' FontSize='11.5' IsReadOnly='True' TextWrapping='NoWrap' VerticalScrollBarVisibility='Auto' HorizontalScrollBarVisibility='Auto'/>
+      </Border>
+
+      <!-- Row 5: Sleek Action Footer (ORCA #2A2A2A) -->
+      <Border Grid.Row='5' Background='#2A2A2A' BorderBrush='#3D3D3D' BorderThickness='0,1,0,0' Padding='22,13'>
+        <Grid>
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width='*'/>
+            <ColumnDefinition Width='Auto'/>
+            <ColumnDefinition Width='Auto'/>
+            <ColumnDefinition Width='Auto'/>
+          </Grid.ColumnDefinitions>
+
+          <StackPanel Grid.Column='0' VerticalAlignment='Center' Margin='0,0,16,0'>
+            <Grid Margin='0,0,0,5'>
+              <TextBlock x:Name='LblProgressCaption' Text='진행률' FontSize='11.2' Foreground='#9E9E9E'/>
+              <TextBlock x:Name='LblProgressPct' Text='대기 중' FontSize='11.2' FontWeight='SemiBold' Foreground='#D4D4D4' HorizontalAlignment='Right'/>
+            </Grid>
+            <ProgressBar x:Name='MainProgressBar' Style='{StaticResource ModernProgressBar}' Minimum='0' Maximum='100' Value='0'/>
+          </StackPanel>
+
+          <Button x:Name='BtnCancel' Grid.Column='1' Style='{StaticResource SubtleBtn}' Content='중단' IsEnabled='False' Padding='14,9' Margin='0,0,8,0' VerticalAlignment='Center'/>
+          <Button x:Name='BtnStart' Grid.Column='2' Style='{StaticResource PrimaryBtn}' Content='선택 항목 설치 시작' VerticalAlignment='Center'/>
+        </Grid>
+      </Border>
+    </Grid>
+  </Grid>
+</Window>
+";
+
+        public MainWindowController(bool dryRun)
         {
             _dryRun = dryRun;
-            _appDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
-            _dataDir = ResolveWritableBaseDir(_appDir);
+            _appDir = Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory).TrimEnd('\\');
+            SecurityValidator.EnsureNotReparsePoint(_appDir);
 
-            string localJson = Path.Combine(_appDir, "apps.json");
-            string userJson = Path.Combine(_dataDir, "apps.json");
-            if (_dataDir.Equals(_appDir, StringComparison.OrdinalIgnoreCase))
+            if (SecurityValidator.IsUnderProtectedProgramFiles(_appDir))
             {
-                _appsJsonPath = localJson;
+                // Program Files 보호 영역에 설치된 경우:
+                // apps.json과 installers\는 항상 보호된 설치 경로(_appDir)만 신뢰하고 사용자 폴더로 우회하지 않음
+                _dataDir = _appDir;
+                _appsJsonPath = Path.Combine(_appDir, "apps.json");
+                _installersDir = Path.Combine(_appDir, "installers");
+                if (CanWriteDirectory(_appDir))
+                {
+                    Directory.CreateDirectory(_installersDir);
+                }
+                SecurityValidator.EnsureNotReparsePoint(_installersDir);
+
+                string protectedLogsDir = Path.Combine(_appDir, "logs");
+                if (CanWriteDirectory(_appDir))
+                {
+                    Directory.CreateDirectory(protectedLogsDir);
+                    SecurityValidator.EnsureNotReparsePoint(protectedLogsDir);
+                    _logsDir = protectedLogsDir;
+                }
+                else
+                {
+                    // 비관리자(--no-elevate / --selftest) 실행으로 Program Files 쓰기가 불가능할 때만 로그 경로 분리
+                    string localBase = Path.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "BootBox"
+                    );
+                    Directory.CreateDirectory(localBase);
+                    SecurityValidator.EnsureNotReparsePoint(localBase);
+                    _logsDir = Path.Combine(localBase, "logs");
+                    Directory.CreateDirectory(_logsDir);
+                    SecurityValidator.EnsureNotReparsePoint(_logsDir);
+                }
             }
             else
             {
-                if (!File.Exists(userJson) && File.Exists(localJson))
+                _dataDir = ResolveWritableBaseDir(_appDir);
+                SecurityValidator.EnsureNotReparsePoint(_dataDir);
+
+                string localJson = Path.Combine(_appDir, "apps.json");
+                string userJson = Path.Combine(_dataDir, "apps.json");
+                if (_dataDir.Equals(_appDir, StringComparison.OrdinalIgnoreCase))
                 {
-                    Directory.CreateDirectory(_dataDir);
-                    File.Copy(localJson, userJson, true);
+                    _appsJsonPath = localJson;
                 }
-                _appsJsonPath = File.Exists(userJson) ? userJson : localJson;
+                else
+                {
+                    if (!File.Exists(userJson) && File.Exists(localJson))
+                    {
+                        Directory.CreateDirectory(_dataDir);
+                        SecurityValidator.EnsureNotReparsePoint(_dataDir);
+                        File.Copy(localJson, userJson, true);
+                    }
+                    _appsJsonPath = File.Exists(userJson) ? userJson : localJson;
+                }
+
+                _installersDir = Path.Combine(_dataDir, "installers");
+                _logsDir = Path.Combine(_dataDir, "logs");
+                Directory.CreateDirectory(_installersDir);
+                Directory.CreateDirectory(_logsDir);
+                SecurityValidator.EnsureNotReparsePoint(_installersDir);
+                SecurityValidator.EnsureNotReparsePoint(_logsDir);
             }
 
-            _installersDir = Path.Combine(_dataDir, "installers");
-            _logsDir = Path.Combine(_dataDir, "logs");
-            Directory.CreateDirectory(_installersDir);
-            Directory.CreateDirectory(_logsDir);
+            SecurityValidator.EnsureNotReparsePoint(_appsJsonPath);
+            _currentLogFile = Path.Combine(_logsDir, "install_" + DateTime.Now.ToString("yyyyMMdd_HHmmss") + ".log");
 
-            string ts = DateTime.Now.ToString("yyyyMMdd_HHmmss");
-            _currentLogFile = Path.Combine(_logsDir, "install_" + ts + ".log");
-
-            using (Graphics g = this.CreateGraphics())
-            {
-                _dpiScale = g.DpiX / 96.0f;
-            }
-            if (_dpiScale < 1.0f) _dpiScale = 1.0f;
-
+            BuildWindow();
             LoadAppsJson();
-            InitializeLayout();
-            PopulateItems();
+            BuildCategories();
+            ApplyLanguageUI();
+        }
+
+        private static bool CanWriteDirectory(string dir)
+        {
+            try
+            {
+                if (!Directory.Exists(dir)) return false;
+                SecurityValidator.EnsureNotReparsePoint(dir);
+                string probe = Path.Combine(dir, ".write_test_" + Guid.NewGuid().ToString("N"));
+                File.WriteAllText(probe, "ok");
+                File.Delete(probe);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
         }
 
         private static string ResolveWritableBaseDir(string baseDir)
         {
-            try
+            if (CanWriteDirectory(baseDir))
             {
-                string probe = Path.Combine(baseDir, ".write_test_" + Guid.NewGuid().ToString("N"));
-                File.WriteAllText(probe, "ok");
-                File.Delete(probe);
                 return baseDir;
             }
-            catch
-            {
-                string fallback = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                    "BootBox"
-                );
-                Directory.CreateDirectory(fallback);
-                return fallback;
-            }
+
+            string fallback = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "BootBox"
+            );
+            Directory.CreateDirectory(fallback);
+            SecurityValidator.EnsureNotReparsePoint(fallback);
+            return fallback;
         }
 
-        private int ScalePx(int px)
+        private void BuildWindow()
         {
-            return (int)Math.Round(px * _dpiScale);
-        }
+            // Runtime XAML load without code-behind event attribute binding error:
+            // Replace Click='OnCategoryClick' cleanly by wiring event in code via Button.Click routed handler
+            string safeXaml = MainWindowXaml.Replace(" Click='OnCategoryClick'", "");
+            Window = (Window)XamlReader.Parse(safeXaml);
 
-        private void LoadAppsJson()
-        {
-            if (!File.Exists(_appsJsonPath))
+            if (_dryRun)
             {
-                throw new FileNotFoundException("apps.json 설정 파일을 찾을 수 없습니다: " + _appsJsonPath);
+                Window.Title = "BootBox [DryRun]";
             }
-            byte[] bytes = File.ReadAllBytes(_appsJsonPath);
-            // UTF-8 BOM 제거 처리
-            int offset = 0;
-            if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
-            {
-                offset = 3;
-            }
-            using (MemoryStream ms = new MemoryStream(bytes, offset, bytes.Length - offset))
-            {
-                DataContractJsonSerializer ser = new DataContractJsonSerializer(typeof(List<AppItem>));
-                _appItems = (List<AppItem>)ser.ReadObject(ms);
-            }
-            if (_appItems == null) _appItems = new List<AppItem>();
-        }
 
-        private void InitializeLayout()
-        {
-            Rectangle workArea = Screen.PrimaryScreen.WorkingArea;
-            int initW = Math.Min(ScalePx(1140), (int)(workArea.Width * 0.92));
-            int initH = Math.Min(ScalePx(800), (int)(workArea.Height * 0.90));
-            int minW = Math.Min(ScalePx(840), (int)(workArea.Width * 0.72));
-            int minH = Math.Min(ScalePx(580), (int)(workArea.Height * 0.72));
-
-            this.Text = "BootBox — 포맷 후 필수 프로그램 & 개발 환경 자동 설치기";
-            this.Size = new Size(initW, initH);
-            this.MinimumSize = new Size(minW, minH);
-            this.StartPosition = FormStartPosition.CenterScreen;
-            this.BackColor = Color.FromArgb(245, 247, 250);
-            this.Font = new Font("맑은 고딕", 9.5f, FontStyle.Regular);
-            this.AutoScaleMode = AutoScaleMode.None;
-
+            // Apply embedded icon if available
             try
             {
-                this.Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                string icoPath = Path.Combine(_appDir, "bootbox.ico");
+                if (File.Exists(icoPath))
+                {
+                    Window.Icon = BitmapFrame.Create(new Uri(icoPath, UriKind.Absolute));
+                }
             }
             catch { }
 
-            TableLayoutPanel root = new TableLayoutPanel();
-            root.Dock = DockStyle.Fill;
-            root.ColumnCount = 1;
-            root.RowCount = 4;
-            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            root.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
-            root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            Window.SourceInitialized += delegate
+            {
+                // ORCA #2A2A2A -> BGR = 0x002A2A2A
+                NativeDwm.ApplyDarkTitleBar(Window, 0x002A2A2A);
+            };
 
-            // 1. Header
-            TableLayoutPanel header = new TableLayoutPanel();
-            header.Dock = DockStyle.Fill;
-            header.AutoSize = true;
-            header.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            header.ColumnCount = 1;
-            header.RowCount = 2;
-            header.Margin = new Padding(0);
-            header.Padding = new Padding(ScalePx(18), ScalePx(12), ScalePx(18), ScalePx(12));
-            header.BackColor = Color.FromArgb(24, 36, 56);
-            header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            header.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            header.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            _navList = (ItemsControl)Window.FindName("NavList");
+            _cardList = (ItemsControl)Window.FindName("CardList");
+            _btnLangMain = (Button)Window.FindName("BtnLangMain");
+            _lblCatHeader = (TextBlock)Window.FindName("LblCatHeader");
+            _lblFilterCaption = (TextBlock)Window.FindName("LblFilterCaption");
+            _lblProgressCaption = (TextBlock)Window.FindName("LblProgressCaption");
+            _txtSearch = (TextBox)Window.FindName("TxtSearch");
+            _lblSearchPlaceholder = (TextBlock)Window.FindName("LblSearchPlaceholder");
+            _btnFilterAll = (Button)Window.FindName("BtnFilterAll");
+            _btnFilterWinget = (Button)Window.FindName("BtnFilterWinget");
+            _btnFilterManual = (Button)Window.FindName("BtnFilterManual");
+            _btnFilterPkgExt = (Button)Window.FindName("BtnFilterPkgExt");
+            _lblEmptyFilterState = (TextBlock)Window.FindName("LblEmptyFilterState");
+            _lblStatus = (TextBlock)Window.FindName("LblStatus");
+            _lblSelectedCount = (TextBlock)Window.FindName("LblSelectedCount");
+            _lblSidebarSummary = (TextBlock)Window.FindName("LblSidebarSummary");
+            _lblSidebarDetail = (TextBlock)Window.FindName("LblSidebarDetail");
+            _sidebarMiniBar = (ProgressBar)Window.FindName("SidebarMiniBar");
+            _progressBar = (ProgressBar)Window.FindName("MainProgressBar");
+            _lblProgressPct = (TextBlock)Window.FindName("LblProgressPct");
+            _btnStart = (Button)Window.FindName("BtnStart");
+            _btnCancel = (Button)Window.FindName("BtnCancel");
+            _btnSelectAll = (Button)Window.FindName("BtnSelectAll");
+            _btnUnselectAll = (Button)Window.FindName("BtnUnselectAll");
+            _btnSelectMissing = (Button)Window.FindName("BtnSelectMissing");
+            _btnRefresh = (Button)Window.FindName("BtnRefresh");
+            _btnInstallers = (Button)Window.FindName("BtnInstallers");
+            _btnEditJson = (Button)Window.FindName("BtnEditJson");
+            _btnToggleLog = (Button)Window.FindName("BtnToggleLog");
+            _logContainer = (Border)Window.FindName("LogContainer");
+            _txtLog = (TextBox)Window.FindName("TxtLog");
 
-            Label title = new Label();
-            title.Text = "BootBox — PC 포맷 후 필수 프로그램 & 개발 패키지 자동 설치기";
-            title.UseMnemonic = false;
-            title.ForeColor = Color.White;
-            title.Font = new Font("맑은 고딕", 13.5f, FontStyle.Bold);
-            title.AutoSize = true;
-            title.Margin = new Padding(0, 0, 0, ScalePx(4));
+            _navList.ItemsSource = _categories;
+            _cardList.ItemsSource = _visibleCards;
 
-            string adminBadge = Program.IsAdministrator() ? "[관리자 권한 실행 중]" : "[일반 권한 실행 중]";
-            string dryBadge = _dryRun ? " [테스트 모드(DryRun)]" : "";
+            // Routed Click handler on sidebar category container
+            _navList.AddHandler(Button.ClickEvent, new RoutedEventHandler(delegate(object s, RoutedEventArgs e)
+            {
+                Button b = e.OriginalSource as Button;
+                if (b == null) return;
+                string key = b.Tag as string;
+                if (string.IsNullOrEmpty(key)) return;
+                _selectedCategoryKey = key;
+                foreach (CategoryNavItem nav in _categories)
+                {
+                    nav.IsSelected = (nav.Key == key);
+                }
+                ApplyFilter();
+            }));
 
-            Label subTitle = new Label();
-            subTitle.Text = "원격 개발(Tailscale + ORCA / Penpot) · AI CLI(agy / claude / copilot) · C/C++ · Python 올인원 셋업  " + adminBadge + dryBadge;
-            subTitle.UseMnemonic = false;
-            subTitle.ForeColor = Color.FromArgb(190, 208, 235);
-            subTitle.Font = new Font("맑은 고딕", 9.0f, FontStyle.Regular);
-            subTitle.AutoSize = true;
-            subTitle.Margin = new Padding(0);
+            _txtSearch.TextChanged += delegate
+            {
+                _searchQuery = (_txtSearch.Text ?? "").Trim();
+                _lblSearchPlaceholder.Visibility = string.IsNullOrEmpty(_searchQuery)
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+                ApplyFilter();
+            };
 
-            header.Controls.Add(title, 0, 0);
-            header.Controls.Add(subTitle, 0, 1);
+            LanguageDropdownHelper.Attach(
+                Window,
+                _btnLangMain,
+                delegate { return AppLang.IsEn; },
+                delegate(bool selectEn) { ToggleLanguage(selectEn, true); }
+            );
 
-            // 2. Toolbar
-            TableLayoutPanel toolbar = new TableLayoutPanel();
-            toolbar.Dock = DockStyle.Fill;
-            toolbar.AutoSize = true;
-            toolbar.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            toolbar.ColumnCount = 2;
-            toolbar.RowCount = 1;
-            toolbar.Margin = new Padding(0);
-            toolbar.Padding = new Padding(ScalePx(14), ScalePx(6), ScalePx(16), ScalePx(6));
-            toolbar.BackColor = Color.FromArgb(234, 238, 244);
-            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            _btnFilterAll.Click += delegate { SetSupportFilter("ALL"); };
+            _btnFilterWinget.Click += delegate { SetSupportFilter("WINGET"); };
+            _btnFilterManual.Click += delegate { SetSupportFilter("NON_WINGET"); };
+            _btnFilterPkgExt.Click += delegate { SetSupportFilter("PKG_EXT"); };
 
-            FlowLayoutPanel btnFlow = new FlowLayoutPanel();
-            btnFlow.Dock = DockStyle.Fill;
-            btnFlow.AutoSize = true;
-            btnFlow.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            btnFlow.WrapContents = true;
-            btnFlow.FlowDirection = FlowDirection.LeftToRight;
-            btnFlow.Margin = new Padding(0);
-
-            _btnSelectAll = CreateToolbarButton("전체 선택");
-            _btnUnselectAll = CreateToolbarButton("전체 해제");
-            _btnSelectMissing = CreateToolbarButton("미설치 항목만 선택");
-            _btnScanStatus = CreateToolbarButton("설치 상태 새로고침");
-            _btnOpenInstallers = CreateToolbarButton("installers 폴더 열기");
-            _btnEditJson = CreateToolbarButton("목록(apps.json) 편집");
-
-            _btnSelectAll.Click += delegate { if (!_isInstalling) SetAllChecked(true); };
-            _btnUnselectAll.Click += delegate { if (!_isInstalling) SetAllChecked(false); };
+            _btnSelectAll.Click += delegate
+            {
+                if (_isInstalling) return;
+                foreach (AppCardModel c in _visibleCards) c.IsChecked = true;
+                UpdateSelectedCount();
+            };
+            _btnUnselectAll.Click += delegate
+            {
+                if (_isInstalling) return;
+                foreach (AppCardModel c in _visibleCards) c.IsChecked = false;
+                UpdateSelectedCount();
+            };
             _btnSelectMissing.Click += delegate
             {
                 if (_isInstalling) return;
                 ScanInstalledStatus();
-                foreach (ListViewItem lvi in _listView.Items)
+                foreach (AppCardModel c in _allCards)
                 {
-                    lvi.Checked = (lvi.SubItems[1].Text != "설치됨");
+                    c.IsChecked = !c.IsInstalled;
                 }
-                UpdateCheckedCounter();
+                UpdateSelectedCount();
             };
-            _btnScanStatus.Click += delegate { if (!_isInstalling) ScanInstalledStatus(); };
-            _btnOpenInstallers.Click += delegate { Process.Start("explorer.exe", "\"" + _installersDir + "\""); };
+            _btnRefresh.Click += delegate
+            {
+                if (!_isInstalling) ScanInstalledStatus();
+            };
+            _btnInstallers.Click += delegate
+            {
+                OpenInstallersFolder();
+            };
             _btnEditJson.Click += delegate
             {
                 if (_isInstalling) return;
-                Process.Start("notepad.exe", "\"" + _appsJsonPath + "\"");
-                MessageBox.Show(
-                    "apps.json 파일을 수정하고 저장하셨다면, BootBox를 다시 실행하면 변경된 목록이 반영됩니다.",
-                    "목록 편집 안내",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Information
-                );
+                EditCatalogDialogController dlg = new EditCatalogDialogController(this);
+                dlg.ShowDialog();
             };
-
-            btnFlow.Controls.AddRange(new Control[] {
-                _btnSelectAll, _btnUnselectAll, _btnSelectMissing,
-                _btnScanStatus, _btnOpenInstallers, _btnEditJson
-            });
-
-            _lblCount = new Label();
-            _lblCount.Text = "선택됨: 0 / 0개";
-            _lblCount.UseMnemonic = false;
-            _lblCount.Font = new Font("맑은 고딕", 9.5f, FontStyle.Bold);
-            _lblCount.ForeColor = Color.FromArgb(30, 64, 120);
-            _lblCount.AutoSize = true;
-            _lblCount.Anchor = AnchorStyles.Right;
-            _lblCount.Margin = new Padding(ScalePx(8), 0, 0, 0);
-
-            toolbar.Controls.Add(btnFlow, 0, 0);
-            toolbar.Controls.Add(_lblCount, 1, 0);
-
-            // 3. Center ListView
-            Panel centerPanel = new Panel();
-            centerPanel.Dock = DockStyle.Fill;
-            centerPanel.Margin = new Padding(0);
-            centerPanel.Padding = new Padding(ScalePx(14), ScalePx(8), ScalePx(14), ScalePx(4));
-
-            _listView = new ListView();
-            _listView.Dock = DockStyle.Fill;
-            _listView.View = View.Details;
-            _listView.CheckBoxes = true;
-            _listView.FullRowSelect = true;
-            _listView.GridLines = true;
-            _listView.ShowGroups = true;
-            _listView.HideSelection = false;
-            _listView.BackColor = Color.White;
-            _listView.Font = new Font("맑은 고딕", 9.5f, FontStyle.Regular);
-
-            ImageList rowHeightImg = new ImageList();
-            rowHeightImg.ImageSize = new Size(1, ScalePx(24));
-            _listView.SmallImageList = rowHeightImg;
-
-            _listView.Columns.Add("프로그램 / 패키지명", ScalePx(320));
-            _listView.Columns.Add("현재 상태", ScalePx(110));
-            _listView.Columns.Add("설치 방식", ScalePx(130));
-            _listView.Columns.Add("설명", ScalePx(450));
-
-            _listView.SizeChanged += delegate { UpdateColumnWidths(); };
-            _listView.ItemChecked += delegate { UpdateCheckedCounter(); };
-
-            centerPanel.Controls.Add(_listView);
-
-            // 4. Bottom Panel
-            TableLayoutPanel bottom = new TableLayoutPanel();
-            bottom.Dock = DockStyle.Fill;
-            bottom.AutoSize = true;
-            bottom.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            bottom.ColumnCount = 1;
-            bottom.RowCount = 3;
-            bottom.Margin = new Padding(0);
-            bottom.Padding = new Padding(ScalePx(14), ScalePx(6), ScalePx(14), ScalePx(12));
-            bottom.BackColor = Color.FromArgb(245, 247, 250);
-            bottom.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            bottom.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            bottom.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            bottom.RowStyles.Add(new RowStyle(SizeType.Absolute, ScalePx(155)));
-
-            _lblStatus = new Label();
-            _lblStatus.Text = "설치할 항목을 확인한 뒤 우측의 [선택 항목 자동 설치 시작] 버튼을 눌러주세요.";
-            _lblStatus.UseMnemonic = false;
-            _lblStatus.AutoSize = true;
-            _lblStatus.Font = new Font("맑은 고딕", 9.5f, FontStyle.Bold);
-            _lblStatus.Margin = new Padding(0, 0, 0, ScalePx(6));
-
-            TableLayoutPanel actionRow = new TableLayoutPanel();
-            actionRow.Dock = DockStyle.Fill;
-            actionRow.AutoSize = true;
-            actionRow.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            actionRow.ColumnCount = 3;
-            actionRow.RowCount = 1;
-            actionRow.Margin = new Padding(0, 0, 0, ScalePx(8));
-            actionRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
-            actionRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-            actionRow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
-
-            _progressBar = new ProgressBar();
-            _progressBar.Dock = DockStyle.Fill;
-            _progressBar.MinimumSize = new Size(100, ScalePx(26));
-            _progressBar.Style = ProgressBarStyle.Continuous;
-            _progressBar.Margin = new Padding(0, ScalePx(4), ScalePx(10), ScalePx(4));
-
-            _btnCancel = new Button();
-            _btnCancel.Text = "중단 요청";
-            _btnCancel.UseMnemonic = false;
-            _btnCancel.AutoSize = true;
-            _btnCancel.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            _btnCancel.Padding = new Padding(ScalePx(12), ScalePx(5), ScalePx(12), ScalePx(5));
-            _btnCancel.Margin = new Padding(0, 0, ScalePx(8), 0);
-            _btnCancel.Enabled = false;
+            _btnToggleLog.Click += delegate
+            {
+                _logVisible = !_logVisible;
+                _logContainer.Visibility = _logVisible ? Visibility.Visible : Visibility.Collapsed;
+                UpdateToggleLogButtonLabel();
+            };
             _btnCancel.Click += delegate
             {
                 if (_isInstalling)
                 {
                     _cancelRequested = true;
-                    _btnCancel.Enabled = false;
-                    AppendLog(">>> 사용자 중단 요청이 접수되었습니다. 현재 진행 중인 항목이 끝나면 멈춥니다...");
-                    _lblStatus.Text = "현재 항목 완료 후 중단 대기 중...";
+                    _btnCancel.IsEnabled = false;
+                    AppendLog(AppLang.T(
+                        ">>> 사용자 중단 요청 접수: 현재 항목 완료 후 중단합니다...",
+                        ">>> Cancel requested: stopping after current item finishes..."
+                    ));
+                    _lblStatus.Text = AppLang.T("현재 항목 완료 후 중단 대기 중...", "Stopping after current item finishes...");
                 }
             };
-
-            _btnStart = new Button();
-            _btnStart.Text = "선택 항목 자동 설치 시작";
-            _btnStart.UseMnemonic = false;
-            _btnStart.AutoSize = true;
-            _btnStart.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            _btnStart.Padding = new Padding(ScalePx(16), ScalePx(6), ScalePx(16), ScalePx(6));
-            _btnStart.Margin = new Padding(0);
-            _btnStart.BackColor = Color.FromArgb(26, 115, 232);
-            _btnStart.ForeColor = Color.White;
-            _btnStart.FlatStyle = FlatStyle.Flat;
-            _btnStart.FlatAppearance.BorderSize = 0;
-            _btnStart.Font = new Font("맑은 고딕", 10f, FontStyle.Bold);
-            _btnStart.Cursor = Cursors.Hand;
             _btnStart.Click += OnStartInstallClick;
 
-            actionRow.Controls.Add(_progressBar, 0, 0);
-            actionRow.Controls.Add(_btnCancel, 1, 0);
-            actionRow.Controls.Add(_btnStart, 2, 0);
-
-            _txtLog = new TextBox();
-            _txtLog.Dock = DockStyle.Fill;
-            _txtLog.Multiline = true;
-            _txtLog.ReadOnly = true;
-            _txtLog.ScrollBars = ScrollBars.Vertical;
-            _txtLog.BackColor = Color.FromArgb(24, 26, 31);
-            _txtLog.ForeColor = Color.FromArgb(220, 226, 236);
-            _txtLog.Font = new Font("Consolas", 9.5f, FontStyle.Regular);
-            _txtLog.Margin = new Padding(0);
-
-            bottom.Controls.Add(_lblStatus, 0, 0);
-            bottom.Controls.Add(actionRow, 0, 1);
-            bottom.Controls.Add(_txtLog, 0, 2);
-
-            root.Controls.Add(header, 0, 0);
-            root.Controls.Add(toolbar, 0, 1);
-            root.Controls.Add(centerPanel, 0, 2);
-            root.Controls.Add(bottom, 0, 3);
-            this.Controls.Add(root);
-
-            this.Shown += delegate
+            Window.Loaded += delegate
             {
-                UpdateColumnWidths();
-                AppendLog("BootBox가 프로그램 목록 " + _listView.Items.Count + "개를 불러왔습니다.");
+                AppendLog(AppLang.T(
+                    "BootBox가 프로그램 목록 " + _allCards.Count + "개를 불러왔습니다.",
+                    "BootBox loaded " + _allCards.Count + " catalog items."
+                ));
                 ScanInstalledStatus();
             };
         }
 
-        private Button CreateToolbarButton(string text)
+        private void UpdateToggleLogButtonLabel()
         {
-            Button btn = new Button();
-            btn.Text = text;
-            btn.UseMnemonic = false;
-            btn.AutoSize = true;
-            btn.AutoSizeMode = AutoSizeMode.GrowAndShrink;
-            btn.Padding = new Padding(ScalePx(8), ScalePx(3), ScalePx(8), ScalePx(3));
-            btn.Margin = new Padding(0, ScalePx(2), ScalePx(6), ScalePx(2));
-            btn.FlatStyle = FlatStyle.System;
-            return btn;
-        }
-
-        private static string GetTypeLabel(string t)
-        {
-            if (t == "winget") return "winget 자동";
-            if (t == "msys2-toolchain") return "winget + pacman";
-            if (t == "pip") return "Python pip";
-            if (t == "vscode-ext") return "VS Code 확장";
-            if (t == "local-or-url") return "설치파일 / 링크";
-            return t ?? "";
-        }
-
-        private void PopulateItems()
-        {
-            Dictionary<string, ListViewGroup> groups = new Dictionary<string, ListViewGroup>();
-            foreach (AppItem item in _appItems)
+            if (_btnToggleLog == null) return;
+            if (_logVisible)
             {
-                string cat = item.Category ?? "기타";
-                ListViewGroup grp;
-                if (!groups.TryGetValue(cat, out grp))
+                _btnToggleLog.Content = AppLang.T("▾   상세 로그 접기", "▾   Hide Activity Log");
+            }
+            else
+            {
+                _btnToggleLog.Content = AppLang.T("▸   상세 로그 보기", "▸   Show Activity Log");
+            }
+        }
+
+        public void ToggleLanguage(bool toEnglish, bool persist)
+        {
+            AppLang.SetEnglish(toEnglish, persist);
+            ApplyLanguageUI();
+        }
+
+        public void ApplyLanguageUI()
+        {
+            Window.Title = _dryRun ? "BootBox [DryRun]" : "BootBox";
+            if (_btnLangMain != null) _btnLangMain.Content = AppLang.IsEn ? "🌐 English ▾" : "🌐 한국어 ▾";
+            if (_lblCatHeader != null) _lblCatHeader.Text = AppLang.T("카테고리", "CATEGORIES");
+            if (_lblSearchPlaceholder != null) _lblSearchPlaceholder.Text = AppLang.T("🔍  프로그램, CLI, 패키지 검색...", "🔍  Search apps, CLIs, packages...");
+            if (_btnSelectAll != null) _btnSelectAll.Content = AppLang.T("전체 선택", "Select All");
+            if (_btnUnselectAll != null) _btnUnselectAll.Content = AppLang.T("전체 해제", "Clear");
+            if (_btnSelectMissing != null) _btnSelectMissing.Content = AppLang.T("미설치만 선택", "Missing Only");
+            if (_lblFilterCaption != null) _lblFilterCaption.Text = AppLang.T("지원 분류:", "Filter:");
+            if (_lblEmptyFilterState != null) _lblEmptyFilterState.Text = AppLang.T(
+                "선택한 분류 또는 검색 조건에 해당하는 항목이 없습니다.",
+                "No items match the selected filter or search query."
+            );
+            if (_btnRefresh != null) _btnRefresh.Content = AppLang.T("↻   설치 상태 새로고침", "↻   Refresh Status");
+            if (_btnInstallers != null) _btnInstallers.Content = AppLang.T("📁   installers 폴더 열기", "📁   Open installers Folder");
+            if (_btnEditJson != null) _btnEditJson.Content = AppLang.T("✎   목록 편집 · winget 확인", "✎   Edit List · Check winget");
+            UpdateToggleLogButtonLabel();
+            if (_lblSidebarSummary != null) _lblSidebarSummary.Text = AppLang.T("설치 현황", "Installed");
+            if (_lblProgressCaption != null) _lblProgressCaption.Text = AppLang.T("진행률", "Progress");
+            if (!_isInstalling && _lblProgressPct != null) _lblProgressPct.Text = AppLang.T("대기 중", "Idle");
+            if (_btnCancel != null) _btnCancel.Content = AppLang.T("중단", "Stop");
+            if (_btnStart != null) _btnStart.Content = AppLang.T("선택 항목 설치 시작", "Install Selected");
+
+            foreach (CategoryNavItem nav in _categories) nav.RefreshLabel();
+            foreach (AppCardModel card in _allCards) card.RefreshLocalization();
+
+            if (!_isInstalling)
+            {
+                if (_lastScanInstalled >= 0)
                 {
-                    grp = new ListViewGroup(cat);
-                    _listView.Groups.Add(grp);
-                    groups[cat] = grp;
+                    int total = _allCards.Count;
+                    int missing = total - _lastScanInstalled;
+                    _lblStatus.Text = AppLang.IsEn
+                        ? string.Format("Scan complete · {0} of {1} installed ({2} missing)", _lastScanInstalled, total, missing)
+                        : string.Format("스캔 완료 · 전체 {0}개 중 {1}개 설치됨 ({2}개 미설치)", total, _lastScanInstalled, missing);
+                }
+                else
+                {
+                    _lblStatus.Text = AppLang.T(
+                        "설치할 항목을 확인한 뒤 하단의 [선택 항목 설치 시작]을 클릭하세요.",
+                        "Review the items to install, then click [Install Selected] below."
+                    );
+                }
+            }
+
+            ApplyFilter();
+            UpdateSelectedCount();
+        }
+
+        public void OpenInstallersFolder()
+        {
+            string openDir = Directory.Exists(_installersDir) ? _installersDir : _appDir;
+            ProcessStartInfo psi = new ProcessStartInfo("explorer.exe", "\"" + openDir + "\"");
+            psi.WorkingDirectory = Environment.SystemDirectory;
+            psi.UseShellExecute = false;
+            Process.Start(psi);
+        }
+
+        public void OpenAppsJsonInNotepad(Window ownerWindow)
+        {
+            ProcessStartInfo psi = new ProcessStartInfo("notepad.exe", "\"" + _appsJsonPath + "\"");
+            psi.WorkingDirectory = Environment.SystemDirectory;
+            psi.UseShellExecute = false;
+            Process.Start(psi);
+
+            if (SecurityValidator.IsUnderProtectedProgramFiles(_appDir) && !Program.IsAdministrator())
+            {
+                MessageBox.Show(
+                    ownerWindow ?? Window,
+                    AppLang.T(
+                        "현재 비관리자(--no-elevate) 모드로 실행 중입니다.\nProgram Files 보호 경로의 apps.json을 저장하려면 BootBox를 일반 실행(관리자 권한)한 상태에서 편집해 주세요.",
+                        "BootBox is currently running without elevation (--no-elevate).\nTo save edits to apps.json under Program Files, launch BootBox normally with Administrator privileges."
+                    ),
+                    AppLang.T("관리자 권한 안내", "Administrator Privileges Needed"),
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information
+                );
+            }
+        }
+
+        public bool TryReloadCatalogAndRescan(out int totalLoaded, out string errorMessage)
+        {
+            totalLoaded = _allCards.Count;
+            errorMessage = null;
+            try
+            {
+                List<AppItem> parsed = ReadAndValidateAppsJsonFile(_appsJsonPath);
+                _allCards.Clear();
+                foreach (AppItem item in parsed)
+                {
+                    AppCardModel card = new AppCardModel(item);
+                    card.CheckChanged = UpdateSelectedCount;
+                    _allCards.Add(card);
+                }
+                _selectedCategoryKey = "__ALL__";
+                BuildCategories();
+                ApplyFilter();
+                ScanInstalledStatus();
+                UpdateSelectedCount();
+                totalLoaded = _allCards.Count;
+                AppendLog("목록(apps.json) 다시 불러오기 완료: 총 " + totalLoaded + "개 항목");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                errorMessage = AppLang.DescribeError(ex);
+                return false;
+            }
+        }
+
+        private static List<AppItem> ReadAndValidateAppsJsonFile(string jsonPath)
+        {
+            if (!File.Exists(jsonPath))
+            {
+                throw new FileNotFoundException("apps.json 설정 파일을 찾을 수 없습니다: " + jsonPath);
+            }
+            SecurityValidator.EnsureNotReparsePoint(jsonPath);
+            byte[] bytes = File.ReadAllBytes(jsonPath);
+            int offset = 0;
+            if (bytes.Length >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF) offset = 3;
+
+            List<AppItem> list;
+            using (MemoryStream ms = new MemoryStream(bytes, offset, bytes.Length - offset))
+            {
+                DataContractJsonSerializer ser = new DataContractJsonSerializer(typeof(List<AppItem>));
+                list = (List<AppItem>)ser.ReadObject(ms);
+            }
+            if (list == null) list = new List<AppItem>();
+
+            foreach (AppItem it in list)
+            {
+                ValidateSingleAppItemSecurity(it);
+            }
+            return list;
+        }
+
+        private static void ValidateSingleAppItemSecurity(AppItem it)
+        {
+            if (it == null) throw new InvalidOperationException("빈 항목(null)이 포함되어 있습니다.");
+            if (it.WingetIds != null)
+            {
+                foreach (string id in it.WingetIds)
+                {
+                    if (!SecurityValidator.IsSafePackageId(id))
+                        throw new InvalidOperationException("허용되지 않는 wingetIds 형식입니다: " + id);
+                }
+            }
+            if (!SecurityValidator.IsSafeOverrideArgs(it.OverrideArgs))
+                throw new InvalidOperationException("허용되지 않는 overrideArgs 형식입니다: " + (it.Id ?? it.Name));
+            if (!string.IsNullOrEmpty(it.FallbackNpmPackage) && !SecurityValidator.IsSafePackageId(it.FallbackNpmPackage))
+                throw new InvalidOperationException("허용되지 않는 fallbackNpmPackage 형식입니다: " + it.FallbackNpmPackage);
+            if (it.PacmanPackages != null)
+            {
+                foreach (string p in it.PacmanPackages)
+                    if (!SecurityValidator.IsSafePackageId(p)) throw new InvalidOperationException("허용되지 않는 pacman 패키지명입니다: " + p);
+            }
+            if (it.PipPackages != null)
+            {
+                foreach (string p in it.PipPackages)
+                    if (!SecurityValidator.IsSafePackageId(p)) throw new InvalidOperationException("허용되지 않는 pip 패키지명입니다: " + p);
+            }
+            if (it.Extensions != null)
+            {
+                foreach (string x in it.Extensions)
+                    if (!SecurityValidator.IsSafePackageId(x)) throw new InvalidOperationException("허용되지 않는 VS Code 확장 ID입니다: " + x);
+            }
+            if (!string.IsNullOrEmpty(it.Url))
+            {
+                string norm;
+                if (!SecurityValidator.IsSafeHttpsUrl(it.Url, out norm))
+                    throw new InvalidOperationException("HTTPS 공식 URL만 허용됩니다: " + it.Url);
+            }
+            if (!string.IsNullOrEmpty(it.FilePattern) && !SecurityValidator.IsSafeFilePattern(it.FilePattern))
+            {
+                throw new InvalidOperationException("허용되지 않는 filePattern 형식입니다: " + it.FilePattern);
+            }
+            if (!string.IsNullOrWhiteSpace(it.DetectRegistryPattern))
+            {
+                Regex rx = new Regex(it.DetectRegistryPattern, RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
+                rx.IsMatch("BootBoxRegexSelfTestProbe");
+            }
+        }
+
+        private void LoadAppsJson()
+        {
+            List<AppItem> list = ReadAndValidateAppsJsonFile(_appsJsonPath);
+            _allCards.Clear();
+            foreach (AppItem item in list)
+            {
+                AppCardModel card = new AppCardModel(item);
+                card.CheckChanged = UpdateSelectedCount;
+                _allCards.Add(card);
+            }
+        }
+
+        private void BuildCategories()
+        {
+            _categories.Clear();
+            _categories.Add(new CategoryNavItem
+            {
+                Key = "__ALL__",
+                LabelKo = "전체 보기",
+                LabelEn = "All Items",
+                Count = _allCards.Count,
+                IsSelected = (_selectedCategoryKey == "__ALL__")
+            });
+
+            Dictionary<string, int> counts = new Dictionary<string, int>();
+            Dictionary<string, string> enLabels = new Dictionary<string, string>();
+            List<string> order = new List<string>();
+            foreach (AppCardModel card in _allCards)
+            {
+                string cat = card.Category;
+                if (!counts.ContainsKey(cat))
+                {
+                    counts[cat] = 0;
+                    order.Add(cat);
+                    string rawEn = !string.IsNullOrWhiteSpace(card.Item.CategoryEn) ? card.Item.CategoryEn : cat;
+                    enLabels[cat] = Regex.Replace(rawEn, @"^\d+\.\s*", "");
+                }
+                counts[cat]++;
+            }
+
+            foreach (string cat in order)
+            {
+                string shortKo = Regex.Replace(cat, @"^\d+\.\s*", "");
+                _categories.Add(new CategoryNavItem
+                {
+                    Key = cat,
+                    LabelKo = shortKo,
+                    LabelEn = enLabels[cat],
+                    Count = counts[cat],
+                    IsSelected = (_selectedCategoryKey == cat)
+                });
+            }
+        }
+
+        private void SetSupportFilter(string filterKey)
+        {
+            _supportFilter = filterKey ?? "ALL";
+            ApplyFilter();
+        }
+
+        private static void ApplyChipVisual(Button btn, bool active, Brush activeBg, Brush activeBorder, Brush activeFg)
+        {
+            if (btn == null) return;
+            btn.Background = active ? activeBg : ThemeBrushes.ChipInactiveBg;
+            btn.BorderBrush = active ? activeBorder : ThemeBrushes.ChipInactiveBorder;
+            btn.Foreground = active ? activeFg : ThemeBrushes.ChipInactiveFg;
+            btn.FontWeight = active ? FontWeights.SemiBold : FontWeights.Medium;
+        }
+
+        private void ApplyFilter()
+        {
+            _visibleCards.Clear();
+            string q = _searchQuery.ToLowerInvariant();
+
+            int countAll = 0;
+            int countWinget = 0;
+            int countManual = 0;
+            int countPkgExt = 0;
+
+            foreach (AppCardModel card in _allCards)
+            {
+                if (_selectedCategoryKey != "__ALL__" && card.Category != _selectedCategoryKey)
+                {
+                    continue;
+                }
+                if (!string.IsNullOrEmpty(q))
+                {
+                    bool hit = card.Name.ToLowerInvariant().Contains(q)
+                        || card.Description.ToLowerInvariant().Contains(q)
+                        || card.TypeBadge.ToLowerInvariant().Contains(q)
+                        || card.DisplayCategory.ToLowerInvariant().Contains(q)
+                        || (card.Item.Name ?? "").ToLowerInvariant().Contains(q);
+                    if (!hit) continue;
                 }
 
-                ListViewItem lvi = new ListViewItem(item.Name ?? "");
-                lvi.Group = grp;
-                lvi.Checked = item.DefaultChecked;
-                lvi.SubItems.Add("확인 전");
-                lvi.SubItems.Add(GetTypeLabel(item.Type));
-                lvi.SubItems.Add(item.Description ?? "");
-                lvi.Tag = item;
-                _listView.Items.Add(lvi);
+                countAll++;
+                if (card.SupportGroup == "WINGET") countWinget++;
+                else if (card.SupportGroup == "NON_WINGET") countManual++;
+                else countPkgExt++;
+
+                if (_supportFilter != "ALL" && card.SupportGroup != _supportFilter)
+                {
+                    continue;
+                }
+                _visibleCards.Add(card);
             }
-            UpdateCheckedCounter();
-        }
 
-        public void UpdateColumnWidths()
-        {
-            if (_listView.Columns.Count < 4) return;
-            int avail = _listView.ClientSize.Width - ScalePx(6);
-            if (avail <= 200) return;
-
-            int cStatus = ScalePx(110);
-            int cMethod = ScalePx(130);
-            int remain = avail - cStatus - cMethod;
-            int cName = Math.Max(ScalePx(240), (int)(remain * 0.42));
-            int cDesc = Math.Max(ScalePx(220), remain - cName);
-
-            _listView.Columns[0].Width = cName;
-            _listView.Columns[1].Width = cStatus;
-            _listView.Columns[2].Width = cMethod;
-            _listView.Columns[3].Width = cDesc;
-        }
-
-        private void SetAllChecked(bool checkState)
-        {
-            foreach (ListViewItem lvi in _listView.Items)
+            if (_btnFilterAll != null)
             {
-                lvi.Checked = checkState;
+                _btnFilterAll.Content = AppLang.IsEn
+                    ? string.Format("All ({0})", countAll)
+                    : string.Format("전체 ({0})", countAll);
+                _btnFilterWinget.Content = AppLang.IsEn
+                    ? string.Format("✓ winget ({0})", countWinget)
+                    : string.Format("✓ winget 지원 ({0})", countWinget);
+                _btnFilterManual.Content = AppLang.IsEn
+                    ? string.Format("⚠ Non-winget · Manual ({0})", countManual)
+                    : string.Format("⚠ winget 미지원 · 수동/웹 ({0})", countManual);
+                _btnFilterPkgExt.Content = AppLang.IsEn
+                    ? string.Format("Packages & Ext ({0})", countPkgExt)
+                    : string.Format("패키지 · 확장 자동 ({0})", countPkgExt);
+
+                ApplyChipVisual(_btnFilterAll, _supportFilter == "ALL", ThemeBrushes.ChipActiveBlueBg, ThemeBrushes.ChipActiveBlueBorder, ThemeBrushes.ChipActiveBlueFg);
+                ApplyChipVisual(_btnFilterWinget, _supportFilter == "WINGET", ThemeBrushes.ChipActiveBlueBg, ThemeBrushes.ChipActiveBlueBorder, ThemeBrushes.ChipActiveBlueFg);
+                ApplyChipVisual(_btnFilterManual, _supportFilter == "NON_WINGET", ThemeBrushes.ManualBadgeBg, ThemeBrushes.ManualBadgeFg, ThemeBrushes.ManualBadgeFg);
+                ApplyChipVisual(_btnFilterPkgExt, _supportFilter == "PKG_EXT", ThemeBrushes.PkgBadgeBg, ThemeBrushes.PkgBadgeFg, ThemeBrushes.PkgBadgeFg);
             }
-            UpdateCheckedCounter();
+
+            if (_lblEmptyFilterState != null)
+            {
+                _lblEmptyFilterState.Visibility = (_visibleCards.Count == 0) ? Visibility.Visible : Visibility.Collapsed;
+            }
         }
 
-        private void UpdateCheckedCounter()
+        private void UpdateSelectedCount()
         {
-            if (_lblCount == null || _listView == null) return;
-            _lblCount.Text = string.Format("선택됨: {0} / {1}개", _listView.CheckedItems.Count, _listView.Items.Count);
+            int checkedCount = 0;
+            foreach (AppCardModel c in _allCards)
+            {
+                if (c.IsChecked) checkedCount++;
+            }
+            if (_lblSelectedCount != null)
+            {
+                _lblSelectedCount.Text = AppLang.IsEn
+                    ? string.Format("Selected: {0} / {1}", checkedCount, _allCards.Count)
+                    : string.Format("선택됨: {0} / {1}개", checkedCount, _allCards.Count);
+            }
         }
 
         private void AppendLog(string message)
@@ -529,31 +2396,28 @@ namespace BootBox
             string line = string.Format("[{0}] {1}", DateTime.Now.ToString("HH:mm:ss"), message);
             try
             {
-                File.AppendAllText(_currentLogFile, line + Environment.NewLine, Encoding.UTF8);
+                if (!SecurityValidator.IsReparsePoint(_logsDir) && !SecurityValidator.IsReparsePoint(_currentLogFile))
+                {
+                    File.AppendAllText(_currentLogFile, line + Environment.NewLine, Encoding.UTF8);
+                }
             }
             catch { }
 
-            if (this.InvokeRequired)
+            if (Window != null && Window.Dispatcher != null)
             {
-                this.BeginInvoke((MethodInvoker)delegate
+                Window.Dispatcher.BeginInvoke(new Action(delegate
                 {
-                    if (!_txtLog.IsDisposed)
+                    if (_txtLog != null)
                     {
                         _txtLog.AppendText(line + Environment.NewLine);
+                        _txtLog.ScrollToEnd();
                     }
-                });
-            }
-            else
-            {
-                if (_txtLog != null && !_txtLog.IsDisposed)
-                {
-                    _txtLog.AppendText(line + Environment.NewLine);
-                }
+                }));
             }
         }
 
         // =====================================================================
-        // 환경변수 & 도구 탐색 헬퍼
+        // 환경변수 & 도구 탐색 / 설치 상태 스캔
         // =====================================================================
         private static void UpdateSessionPath()
         {
@@ -564,8 +2428,8 @@ namespace BootBox
 
         private static bool AddUserPathEntry(string rawDir)
         {
-            if (string.IsNullOrWhiteSpace(rawDir)) return false;
-            string expanded = Environment.ExpandEnvironmentVariables(rawDir).TrimEnd('\\');
+            string expanded;
+            if (!SecurityValidator.IsSafePathEntry(rawDir, out expanded)) return false;
             string cur = Environment.GetEnvironmentVariable("Path", EnvironmentVariableTarget.User) ?? "";
             string[] parts = cur.Split(new char[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
             List<string> list = new List<string>();
@@ -591,7 +2455,7 @@ namespace BootBox
             string[] dirs = pathEnv.Split(new char[] { ';' }, StringSplitOptions.RemoveEmptyEntries);
             string[] exts = Path.HasExtension(cmdName)
                 ? new string[] { "" }
-                : new string[] { ".exe", ".cmd", ".bat", ".ps1" };
+                : new string[] { ".exe", ".cmd" };
 
             foreach (string dir in dirs)
             {
@@ -618,7 +2482,7 @@ namespace BootBox
             return null;
         }
 
-        private static string ResolveWingetExe()
+        internal static string ResolveWingetExe()
         {
             string found = FindCommandInPath("winget.exe");
             if (found != null) return found;
@@ -788,7 +2652,7 @@ namespace BootBox
             {
                 try
                 {
-                    Regex rx = new Regex(item.DetectRegistryPattern, RegexOptions.IgnoreCase);
+                    Regex rx = new Regex(item.DetectRegistryPattern, RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
                     foreach (string r in regNames)
                     {
                         if (rx.IsMatch(r)) return true;
@@ -828,41 +2692,48 @@ namespace BootBox
 
         public int ScanInstalledStatus()
         {
-            _lblStatus.Text = "현재 PC의 프로그램 설치 상태를 스캔하는 중...";
-            Application.DoEvents();
-
             UpdateSessionPath();
             List<string> regNames = GetRegistryDisplayNames();
             HashSet<string> pipNames = GetInstalledPipPackages();
             List<string> vscodeExts = GetInstalledVscodeExtDirs();
 
             int installedCount = 0;
-            foreach (ListViewItem lvi in _listView.Items)
+            foreach (AppCardModel card in _allCards)
             {
-                AppItem item = (AppItem)lvi.Tag;
-                bool installed = IsItemInstalled(item, regNames, pipNames, vscodeExts);
+                bool installed = IsItemInstalled(card.Item, regNames, pipNames, vscodeExts);
                 if (installed)
                 {
-                    lvi.SubItems[1].Text = "설치됨";
-                    lvi.ForeColor = Color.FromArgb(22, 128, 62);
+                    card.SetInstalledStatus("설치됨", "Installed");
                     installedCount++;
                 }
                 else
                 {
-                    lvi.SubItems[1].Text = "미설치";
-                    lvi.ForeColor = Color.FromArgb(35, 39, 47);
+                    card.SetMissingStatus("미설치", "Not Installed");
                 }
             }
 
-            UpdateCheckedCounter();
-            _lblStatus.Text = string.Format("스캔 완료: 전체 {0}개 중 현재 {1}개가 이미 설치되어 있습니다.", _listView.Items.Count, installedCount);
-            AppendLog(string.Format("설치 상태 스캔 완료 (설치됨: {0}개 / 미설치: {1}개)", installedCount, _listView.Items.Count - installedCount));
+            _lastScanInstalled = installedCount;
+            int total = _allCards.Count;
+            int missing = total - installedCount;
+            _lblStatus.Text = AppLang.IsEn
+                ? string.Format("Scan complete · {0} of {1} installed ({2} missing)", installedCount, total, missing)
+                : string.Format("스캔 완료 · 전체 {0}개 중 {1}개 설치됨 ({2}개 미설치)", total, installedCount, missing);
+            _lblSidebarSummary.Text = AppLang.T("설치 현황", "Installed");
+            _lblSidebarDetail.Text = string.Format("{0} / {1}", installedCount, total);
+            _sidebarMiniBar.Maximum = Math.Max(1, total);
+            _sidebarMiniBar.Value = installedCount;
+            UpdateSelectedCount();
+            AppendLog(AppLang.IsEn
+                ? string.Format("Status scan complete (Installed: {0} / Missing: {1})", installedCount, missing)
+                : string.Format("설치 상태 스캔 완료 (설치됨: {0}개 / 미설치: {1}개)", installedCount, missing));
             return installedCount;
         }
 
         // =====================================================================
         // 백그라운드 설치 실행 엔진
         // =====================================================================
+        private static readonly Regex SpinnerLineRx = new Regex(@"^[-\\|/]+$", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
+
         private int RunExternalProcess(string filePath, string arguments)
         {
             if (_dryRun)
@@ -875,7 +2746,10 @@ namespace BootBox
             ProcessStartInfo psi = new ProcessStartInfo();
             psi.FileName = filePath;
             psi.Arguments = arguments;
+            // 관리자 전용 쓰기 경로(System32)를 작업 폴더로 고정하고 현재 폴더 실행 탐색을 비활성화해 바이너리/DLL 하이재킹 차단
+            psi.WorkingDirectory = Environment.SystemDirectory;
             psi.UseShellExecute = false;
+            psi.EnvironmentVariables["NoDefaultCurrentDirectoryInExePath"] = "1";
             psi.RedirectStandardOutput = true;
             psi.RedirectStandardError = true;
             psi.CreateNoWindow = true;
@@ -890,7 +2764,7 @@ namespace BootBox
                     if (e.Data != null)
                     {
                         string trimmed = e.Data.Trim();
-                        if (trimmed.Length > 1 && !Regex.IsMatch(trimmed, @"^[-\\|/]+$"))
+                        if (trimmed.Length > 1 && !SpinnerLineRx.IsMatch(trimmed))
                         {
                             AppendLog("  " + trimmed);
                         }
@@ -909,11 +2783,22 @@ namespace BootBox
 
         private StepResult RunWingetPackage(string wingetExe, string packageId, string overrideArgs)
         {
+            if (!SecurityValidator.IsSafePackageId(packageId))
+            {
+                AppendLog("보안 차단: 허용되지 않는 winget 패키지 ID 형식입니다: " + packageId);
+                return new StepResult(false, "보안 차단");
+            }
+            if (!SecurityValidator.IsSafeOverrideArgs(overrideArgs))
+            {
+                AppendLog("보안 차단: 허용되지 않는 override 인자 형식입니다.");
+                return new StepResult(false, "보안 차단");
+            }
+
             StringBuilder sb = new StringBuilder();
             sb.AppendFormat("install --exact --id \"{0}\" --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity", packageId);
             if (!string.IsNullOrWhiteSpace(overrideArgs))
             {
-                sb.AppendFormat(" --override \"{0}\"", overrideArgs.Replace("\"", "\\\""));
+                sb.AppendFormat(" --override \"{0}\"", overrideArgs);
             }
             else
             {
@@ -922,9 +2807,11 @@ namespace BootBox
 
             AppendLog("winget 설치 실행: " + packageId);
             int code = RunExternalProcess(wingetExe, sb.ToString());
-            if (code == 0)
+            if (code == 0) return new StepResult(true, "설치 완료");
+            if (code == 3010 || code == 1641)
             {
-                return new StepResult(true, "설치 완료");
+                AppendLog("  -> 설치가 완료되었으며 시스템 재부팅이 권장됩니다 (" + packageId + ").");
+                return new StepResult(true, "완료(재부팅 권장)");
             }
             if (code == -1978335189 || code == -1978335135)
             {
@@ -947,10 +2834,9 @@ namespace BootBox
                     AppendLog("오류: winget.exe를 찾을 수 없습니다.");
                     return new StepResult(false, "winget 없음");
                 }
-
                 if (!string.IsNullOrWhiteSpace(item.OverrideArgs))
                 {
-                    AppendLog("안내: 별도 인스톨러 진행 창이 표시될 수 있습니다. 완료될 때까지 기다려 주세요.");
+                    AppendLog("안내: 별도 인스톨러 진행 창이 표시될 수 있습니다.");
                 }
 
                 bool allOk = true;
@@ -967,20 +2853,57 @@ namespace BootBox
 
                 if (!allOk)
                 {
-                    if (!string.IsNullOrWhiteSpace(item.FallbackScript))
+                    bool allowAgyFallback =
+                        string.Equals(item.FallbackAction, "antigravity-official-cli", StringComparison.Ordinal) ||
+                        string.Equals(item.FallbackScript, "irm https://antigravity.google/cli/install.ps1 | iex", StringComparison.Ordinal);
+
+                    if (!string.IsNullOrWhiteSpace(item.FallbackAction) || !string.IsNullOrWhiteSpace(item.FallbackScript))
                     {
-                        AppendLog("공식 PowerShell 설치 스크립트로 대체 설치를 시도합니다...");
-                        int fb = RunExternalProcess("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -Command \"" + item.FallbackScript + "\"");
-                        if (fb == 0) { allOk = true; lastStatus = "설치 완료(스크립트)"; }
+                        if (allowAgyFallback)
+                        {
+                            AppendLog("공식 Antigravity CLI 설치 스크립트(HTTPS)로 대체 설치 시도...");
+                            const string safeOfficialCmd = "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; irm 'https://antigravity.google/cli/install.ps1' | iex";
+                            int fb = RunExternalProcess("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" + safeOfficialCmd + "\"");
+                            if (fb == 0) { allOk = true; lastStatus = "설치 완료"; }
+                        }
+                        else
+                        {
+                            AppendLog("보안 차단: 화이트리스트에 등록되지 않은 스크립트 실행이 거부되었습니다.");
+                        }
                     }
                     else if (!string.IsNullOrWhiteSpace(item.FallbackNpmPackage))
                     {
-                        string npm = ResolveNpmCmd();
-                        if (npm != null)
+                        if (!SecurityValidator.IsSafePackageId(item.FallbackNpmPackage))
                         {
-                            AppendLog("npm 글로벌 패키지로 대체 설치를 시도합니다: " + item.FallbackNpmPackage);
-                            int nc = RunExternalProcess("cmd.exe", string.Format("/c \"\"{0}\" install -g {1}\"", npm, item.FallbackNpmPackage));
-                            if (nc == 0) { allOk = true; lastStatus = "설치 완료(npm)"; }
+                            AppendLog("보안 차단: 허용되지 않는 npm 패키지명 형식입니다: " + item.FallbackNpmPackage);
+                        }
+                        else
+                        {
+                            string npm = ResolveNpmCmd();
+                            if (npm != null)
+                            {
+                                AppendLog("npm 글로벌 패키지로 대체 설치 시도: " + item.FallbackNpmPackage);
+                                int nc = RunExternalProcess("cmd.exe", string.Format("/d /c \"\"{0}\" install -g {1}\"", npm, item.FallbackNpmPackage));
+                                if (nc == 0) { allOk = true; lastStatus = "설치 완료"; }
+                            }
+                        }
+                    }
+                }
+
+                if (allOk && !_dryRun && string.Equals(item.Id, "python312", StringComparison.OrdinalIgnoreCase))
+                {
+                    string pyExe = ResolvePythonExe();
+                    if (pyExe != null)
+                    {
+                        string pyDir = Path.GetDirectoryName(pyExe);
+                        string scriptsDir = Path.Combine(pyDir, "Scripts");
+                        if (AddUserPathEntry(pyDir))
+                        {
+                            AppendLog("Python 실행 경로 PATH 등록 완료: " + pyDir);
+                        }
+                        if (Directory.Exists(scriptsDir) && AddUserPathEntry(scriptsDir))
+                        {
+                            AppendLog("Python Scripts 경로 PATH 등록 완료: " + scriptsDir);
                         }
                     }
                 }
@@ -991,7 +2914,7 @@ namespace BootBox
                     {
                         if (AddUserPathEntry(dir))
                         {
-                            AppendLog("사용자 PATH 환경변수 등록 완료: " + Environment.ExpandEnvironmentVariables(dir));
+                            AppendLog("사용자 PATH 등록 완료: " + Environment.ExpandEnvironmentVariables(dir));
                         }
                     }
                 }
@@ -1003,18 +2926,34 @@ namespace BootBox
             if (type == "msys2-toolchain")
             {
                 string msysBash = @"C:\msys64\usr\bin\bash.exe";
-                if (!File.Exists(msysBash))
+                bool freshMsysInstall = !File.Exists(msysBash);
+                if (freshMsysInstall)
                 {
                     if (wingetExe == null && !_dryRun) return new StepResult(false, "winget 없음");
                     StepResult r = RunWingetPackage(wingetExe, "MSYS2.MSYS2", null);
                     if (!r.Success && !File.Exists(msysBash)) return r;
+                    AppendLog("MSYS2 최초 환경 초기화 워밍업 실행 중...");
+                    RunExternalProcess(msysBash, "-lc \"exit\"");
                 }
                 else
                 {
                     AppendLog("MSYS2 기본 환경이 이미 설치되어 있습니다 (C:\\msys64).");
                 }
 
-                string pkgs = item.PacmanPackages != null ? string.Join(" ", item.PacmanPackages) : "";
+                List<string> validPacman = new List<string>();
+                if (item.PacmanPackages != null)
+                {
+                    foreach (string p in item.PacmanPackages)
+                    {
+                        if (!SecurityValidator.IsSafePackageId(p))
+                        {
+                            AppendLog("보안 차단: 허용되지 않는 pacman 패키지명입니다: " + p);
+                            return new StepResult(false, "보안 차단");
+                        }
+                        validPacman.Add(p);
+                    }
+                }
+                string pkgs = string.Join(" ", validPacman.ToArray());
                 AppendLog("MSYS2 pacman으로 C/C++ 툴체인 설치 중: " + pkgs);
                 int pc = RunExternalProcess(msysBash, "-lc \"pacman -Sy --noconfirm --needed " + pkgs + "\"");
                 if (pc != 0) return new StepResult(false, string.Format("pacman 오류({0})", pc));
@@ -1025,7 +2964,7 @@ namespace BootBox
                     {
                         if (AddUserPathEntry(dir))
                         {
-                            AppendLog("사용자 PATH 환경변수 등록 완료: " + Environment.ExpandEnvironmentVariables(dir));
+                            AppendLog("사용자 PATH 등록 완료: " + Environment.ExpandEnvironmentVariables(dir));
                         }
                     }
                 }
@@ -1040,7 +2979,21 @@ namespace BootBox
                     AppendLog("오류: Python이 설치되어 있지 않습니다. 'Python 3.12' 항목을 함께 체크해 주세요.");
                     return new StepResult(false, "Python 필요");
                 }
-                string pkgs = item.PipPackages != null ? string.Join(" ", item.PipPackages) : "";
+
+                List<string> validPip = new List<string>();
+                if (item.PipPackages != null)
+                {
+                    foreach (string p in item.PipPackages)
+                    {
+                        if (!SecurityValidator.IsSafePackageId(p))
+                        {
+                            AppendLog("보안 차단: 허용되지 않는 pip 패키지명입니다: " + p);
+                            return new StepResult(false, "보안 차단");
+                        }
+                        validPip.Add(p);
+                    }
+                }
+                string pkgs = string.Join(" ", validPip.ToArray());
                 AppendLog("pip 패키지 설치 중: " + pkgs);
                 int code = RunExternalProcess(py ?? "python.exe", "-m pip install --upgrade pip " + pkgs);
                 return code == 0 ? new StepResult(true, "설치 완료") : new StepResult(false, string.Format("실패({0})", code));
@@ -1060,19 +3013,37 @@ namespace BootBox
                 {
                     foreach (string ext in item.Extensions)
                     {
+                        if (!SecurityValidator.IsSafePackageId(ext))
+                        {
+                            AppendLog("보안 차단: 허용되지 않는 VS Code 확장 ID입니다: " + ext);
+                            failed++;
+                            continue;
+                        }
                         AppendLog("VS Code 확장 설치 중: " + ext);
-                        int ec = RunExternalProcess("cmd.exe", string.Format("/c \"\"{0}\" --install-extension {1} --force\"", codeCmd ?? "code.cmd", ext));
+                        int ec = RunExternalProcess("cmd.exe", string.Format("/d /c \"\"{0}\" --install-extension {1} --force\"", codeCmd ?? "code.cmd", ext));
                         if (ec != 0) failed++;
                     }
                 }
                 return failed == 0
                     ? new StepResult(true, "설치 완료")
-                    : new StepResult(false, string.Format("일부 실패({0}개)", failed));
+                    : new StepResult(false, string.Format("일부 실패({0})", failed));
             }
 
             if (type == "local-or-url")
             {
                 string pattern = string.IsNullOrWhiteSpace(item.FilePattern) ? "*" : item.FilePattern;
+                if (!SecurityValidator.IsSafeFilePattern(pattern))
+                {
+                    AppendLog("보안 차단: 허용되지 않는 filePattern 형식입니다: " + pattern);
+                    return new StepResult(false, "보안 차단");
+                }
+
+                if (Directory.Exists(_installersDir) && SecurityValidator.IsReparsePoint(_installersDir))
+                {
+                    AppendLog("보안 차단: installers 폴더가 심볼릭 링크/정션(ReparsePoint)입니다.");
+                    return new StepResult(false, "보안 차단");
+                }
+
                 string[] files = Directory.Exists(_installersDir)
                     ? Directory.GetFiles(_installersDir, pattern)
                     : new string[0];
@@ -1080,66 +3051,164 @@ namespace BootBox
                 if (files.Length > 0)
                 {
                     Array.Sort(files);
-                    string target = files[files.Length - 1];
+                    string target = Path.GetFullPath(files[files.Length - 1]);
+                    string installersRoot = Path.GetFullPath(_installersDir).TrimEnd('\\') + "\\";
+                    if (!target.StartsWith(installersRoot, StringComparison.OrdinalIgnoreCase) ||
+                        SecurityValidator.IsReparsePoint(target))
+                    {
+                        AppendLog("보안 차단: installers 폴더 외부 파일 또는 심볼릭 링크 실행이 차단되었습니다.");
+                        return new StepResult(false, "보안 차단");
+                    }
+
                     string ext = Path.GetExtension(target).ToLowerInvariant();
-                    AppendLog("installers 폴더에서 로컬 설치 파일을 발견했습니다: " + Path.GetFileName(target));
+                    AppendLog("로컬 설치 파일 발견: " + Path.GetFileName(target));
                     if (!_dryRun)
                     {
                         if (ext == ".exe" || ext == ".msi")
                         {
-                            Process.Start(target);
+                            bool signedOk;
+                            string signerInfo;
+                            AuthenticodeVerifier.InspectFile(target, out signedOk, out signerInfo);
+                            string sha256Hex = SecurityValidator.ComputeFileSha256Hex(target);
+                            AppendLog("  -> 서명 검증: " + signerInfo);
+                            AppendLog("  -> SHA-256: " + sha256Hex);
+
+                            MessageBoxResult confirm = MessageBoxResult.No;
+                            Window.Dispatcher.Invoke(new Action(delegate
+                            {
+                                string prompt = AppLang.IsEn
+                                    ? string.Format(
+                                        "Run local installer from the installers folder?\n\n" +
+                                        "• Item: {0}\n" +
+                                        "• File: {1}\n" +
+                                        "• Path: {2}\n" +
+                                        "• Signature: {3}\n" +
+                                        "• SHA-256: {4}",
+                                        item.NameEn ?? item.Name,
+                                        Path.GetFileName(target),
+                                        target,
+                                        signerInfo,
+                                        sha256Hex
+                                    )
+                                    : string.Format(
+                                        "installers 폴더의 로컬 설치 파일을 실행하시겠습니까?\n\n" +
+                                        "• 항목: {0}\n" +
+                                        "• 파일명: {1}\n" +
+                                        "• 경로: {2}\n" +
+                                        "• 디지털 서명: {3}\n" +
+                                        "• SHA-256: {4}",
+                                        item.Name,
+                                        Path.GetFileName(target),
+                                        target,
+                                        signerInfo,
+                                        sha256Hex
+                                    );
+                                confirm = MessageBox.Show(
+                                    Window,
+                                    prompt,
+                                    AppLang.T("로컬 설치 파일 실행 확인", "Confirm Local Installer Execution"),
+                                    MessageBoxButton.YesNo,
+                                    signedOk ? MessageBoxImage.Question : MessageBoxImage.Warning
+                                );
+                            }));
+
+                            if (confirm != MessageBoxResult.Yes)
+                            {
+                                AppendLog("사용자가 로컬 설치 파일 실행을 취소했습니다: " + Path.GetFileName(target));
+                                return new StepResult(false, AppLang.T("실행 취소됨", "Canceled"));
+                            }
+
+                            try
+                            {
+                                ProcessStartInfo runLocal = new ProcessStartInfo();
+                                runLocal.FileName = target;
+                                runLocal.WorkingDirectory = Environment.SystemDirectory;
+                                runLocal.UseShellExecute = true;
+                                Process.Start(runLocal);
+                            }
+                            catch (Exception ex)
+                            {
+                                if (AppLang.IsUacCancelled(ex))
+                                {
+                                    AppendLog("UAC 승인이 취소되어 로컬 설치 파일 실행을 중단했습니다: " + Path.GetFileName(target));
+                                    return new StepResult(false, AppLang.T("실행 취소됨", "Canceled"));
+                                }
+                                AppendLog("로컬 설치 파일 실행 오류: " + AppLang.DescribeError(ex));
+                                return new StepResult(false, AppLang.T("실행 오류", "Launch Error"));
+                            }
                         }
                         else
                         {
-                            Process.Start("explorer.exe", "/select,\"" + target + "\"");
+                            ProcessStartInfo selPsi = new ProcessStartInfo("explorer.exe", "/select,\"" + target + "\"");
+                            selPsi.WorkingDirectory = Environment.SystemDirectory;
+                            selPsi.UseShellExecute = false;
+                            Process.Start(selPsi);
                         }
                     }
-                    return new StepResult(true, "설치기 실행됨");
+                    return new StepResult(true, "실행됨");
                 }
                 else
                 {
-                    string url = item.Url ?? "";
-                    AppendLog("installers 폴더에 '" + pattern + "' 파일이 없어 공식 다운로드 페이지를 엽니다: " + url);
-                    if (!_dryRun && !string.IsNullOrWhiteSpace(url))
+                    string safeUrl;
+                    if (!SecurityValidator.IsSafeHttpsUrl(item.Url, out safeUrl))
                     {
-                        Process.Start(url);
+                        AppendLog("보안 차단: HTTPS 공식 웹 주소만 열 수 있습니다: " + (item.Url ?? ""));
+                        return new StepResult(false, "보안 차단");
                     }
-                    return new StepResult(true, "다운로드 페이지 열림");
+                    AppendLog("공식 다운로드 페이지(HTTPS)를 엽니다: " + safeUrl);
+                    if (!_dryRun)
+                    {
+                        ProcessStartInfo urlPsi = new ProcessStartInfo(safeUrl);
+                        urlPsi.UseShellExecute = true;
+                        Process.Start(urlPsi);
+                    }
+                    return new StepResult(true, "페이지 열림");
                 }
             }
 
             return new StepResult(false, "알 수 없는 유형");
         }
 
-        private void OnStartInstallClick(object sender, EventArgs e)
+        private void OnStartInstallClick(object sender, RoutedEventArgs e)
         {
             if (_isInstalling) return;
-            if (_listView.CheckedItems.Count == 0)
+
+            List<AppCardModel> targets = new List<AppCardModel>();
+            foreach (AppCardModel card in _allCards)
             {
-                MessageBox.Show("설치할 프로그램을 하나 이상 체크해 주세요.", "선택 항목 없음", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                if (card.IsChecked) targets.Add(card);
+            }
+
+            if (targets.Count == 0)
+            {
+                MessageBox.Show(
+                    Window,
+                    AppLang.T("설치할 프로그램을 하나 이상 체크해 주세요.", "Please select at least one item to install."),
+                    AppLang.T("선택 항목 없음", "No Items Selected"),
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning
+                );
                 return;
             }
 
             string wingetExe = ResolveWingetExe();
             if (wingetExe == null && !_dryRun)
             {
-                DialogResult ans = MessageBox.Show(
-                    "이 윈도우에서 winget(앱 설치 관리자)이 아직 감지되지 않았습니다.\nMicrosoft Store의 '앱 설치 관리자' 페이지를 열어 먼저 업데이트하시겠습니까?",
-                    "winget 확인 필요",
-                    MessageBoxButtons.YesNo,
-                    MessageBoxIcon.Warning
+                MessageBoxResult ans = MessageBox.Show(
+                    Window,
+                    AppLang.T(
+                        "이 윈도우에서 winget(앱 설치 관리자)이 아직 감지되지 않았습니다.\nMicrosoft Store의 '앱 설치 관리자' 페이지를 열어 먼저 업데이트하시겠습니까?",
+                        "winget (App Installer) was not detected on this Windows installation.\nOpen Microsoft Store 'App Installer' page to update it first?"
+                    ),
+                    AppLang.T("winget 확인 필요", "winget Required"),
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning
                 );
-                if (ans == DialogResult.Yes)
+                if (ans == MessageBoxResult.Yes)
                 {
                     Process.Start("ms-windows-store://pdp/?productid=9NBLGGH4NNS1");
                     return;
                 }
-            }
-
-            List<ListViewItem> targets = new List<ListViewItem>();
-            foreach (ListViewItem lvi in _listView.CheckedItems)
-            {
-                targets.Add(lvi);
             }
 
             _isInstalling = true;
@@ -1149,6 +3218,7 @@ namespace BootBox
             _progressBar.Minimum = 0;
             _progressBar.Maximum = targets.Count;
             _progressBar.Value = 0;
+            _lblProgressPct.Text = string.Format("0 / {0}", targets.Count);
 
             Thread worker = new Thread(delegate()
             {
@@ -1160,27 +3230,30 @@ namespace BootBox
 
         private void SetControlsEnabled(bool enabled)
         {
-            _btnStart.Enabled = enabled;
-            _btnSelectAll.Enabled = enabled;
-            _btnUnselectAll.Enabled = enabled;
-            _btnSelectMissing.Enabled = enabled;
-            _btnScanStatus.Enabled = enabled;
-            _btnEditJson.Enabled = enabled;
-            _btnCancel.Enabled = !enabled;
+            _btnStart.IsEnabled = enabled;
+            _btnSelectAll.IsEnabled = enabled;
+            _btnUnselectAll.IsEnabled = enabled;
+            _btnSelectMissing.IsEnabled = enabled;
+            _btnRefresh.IsEnabled = enabled;
+            _btnEditJson.IsEnabled = enabled;
+            _btnCancel.IsEnabled = !enabled;
         }
 
-        private void RunInstallWorker(List<ListViewItem> targets, string wingetExe)
+        private void RunInstallWorker(List<AppCardModel> targets, string wingetExe)
         {
             AppendLog("============================================================");
-            AppendLog(string.Format("BootBox 자동 설치 시작 (총 {0}개 항목, 로그: {1})", targets.Count, _currentLogFile));
+            AppendLog(string.Format("BootBox 자동 설치 시작 (총 {0}개 항목)", targets.Count));
             AppendLog("============================================================");
 
             if (wingetExe != null && !_dryRun)
             {
-                this.BeginInvoke((MethodInvoker)delegate
+                Window.Dispatcher.BeginInvoke(new Action(delegate
                 {
-                    _lblStatus.Text = "winget 패키지 저장소 목록을 최신 상태로 갱신 중...";
-                });
+                    _lblStatus.Text = AppLang.T(
+                        "winget 패키지 저장소 목록을 최신 상태로 갱신 중...",
+                        "Updating winget package repository index..."
+                    );
+                }));
                 AppendLog("winget source update 실행 중...");
                 RunExternalProcess(wingetExe, "source update --disable-interactivity");
             }
@@ -1193,87 +3266,850 @@ namespace BootBox
             {
                 if (_cancelRequested)
                 {
-                    AppendLog("사용자의 요청으로 나머지 설치가 중단되었습니다.");
+                    AppendLog(AppLang.T("사용자 요청으로 나머지 설치가 중단되었습니다.", "Installation stopped by user request."));
                     break;
                 }
 
                 int stepIdx = i + 1;
-                ListViewItem lvi = targets[i];
-                AppItem item = null;
-                string itemName = "";
+                AppCardModel card = targets[i];
+                string itemName = card.Name;
 
-                this.Invoke((MethodInvoker)delegate
+                Window.Dispatcher.Invoke(new Action(delegate
                 {
-                    item = (AppItem)lvi.Tag;
-                    itemName = item.Name ?? "";
-                    lvi.EnsureVisible();
-                    lvi.SubItems[1].Text = "설치 중...";
-                    lvi.ForeColor = Color.FromArgb(26, 115, 232);
-                    _lblStatus.Text = string.Format("[{0} / {1}] 설치 진행 중: {2}", stepIdx, targets.Count, itemName);
-                });
+                    card.SetWorkingStatus("설치 중...", "Installing...");
+                    _lblStatus.Text = AppLang.IsEn
+                        ? string.Format("[{0} / {1}] Installing: {2}", stepIdx, targets.Count, itemName)
+                        : string.Format("[{0} / {1}] 설치 진행 중: {2}", stepIdx, targets.Count, itemName);
+                }));
 
                 AppendLog("------------------------------------------------------------");
-                AppendLog(string.Format("[{0}/{1}] {2} 시작", stepIdx, targets.Count, itemName));
+                AppendLog(string.Format("[{0}/{1}] {2}", stepIdx, targets.Count, itemName));
 
-                StepResult result = InstallSingleItem(item, wingetExe);
+                StepResult result = InstallSingleItem(card.Item, wingetExe);
 
                 if (result.Success)
                 {
                     successCount++;
-                    AppendLog(string.Format("[{0}/{1}] 완료: {2} ({3})", stepIdx, targets.Count, itemName, result.StatusText));
+                    AppendLog(string.Format("[{0}/{1}] OK: {2} ({3})", stepIdx, targets.Count, itemName, result.StatusText));
                 }
                 else
                 {
                     failCount++;
                     failedNames.Add(itemName);
-                    AppendLog(string.Format("[{0}/{1}] 실패: {2} ({3})", stepIdx, targets.Count, itemName, result.StatusText));
+                    AppendLog(string.Format("[{0}/{1}] FAIL: {2} ({3})", stepIdx, targets.Count, itemName, result.StatusText));
                 }
 
-                this.Invoke((MethodInvoker)delegate
+                Window.Dispatcher.Invoke(new Action(delegate
                 {
-                    lvi.SubItems[1].Text = result.StatusText;
-                    lvi.ForeColor = result.Success
-                        ? Color.FromArgb(22, 128, 62)
-                        : Color.FromArgb(200, 38, 38);
+                    if (result.Success) card.SetInstalledStatus(result.StatusText, "Done");
+                    else card.SetErrorStatus(result.StatusText, "Failed");
                     _progressBar.Value = stepIdx;
-                });
+                    int pct = (int)Math.Round((stepIdx * 100.0) / targets.Count);
+                    _lblProgressPct.Text = string.Format("{0}% ({1}/{2})", pct, stepIdx, targets.Count);
+                }));
             }
 
             AppendLog("============================================================");
-            AppendLog(string.Format("전체 작업 종료 (성공: {0}개 / 실패: {1}개)", successCount, failCount));
+            AppendLog(string.Format(" Summary: OK={0}, FAIL={1}", successCount, failCount));
             AppendLog("============================================================");
 
-            this.Invoke((MethodInvoker)delegate
+            Window.Dispatcher.Invoke(new Action(delegate
             {
                 _isInstalling = false;
                 SetControlsEnabled(true);
-                _lblStatus.Text = string.Format("작업 종료 — 성공: {0}개 / 실패: {1}개", successCount, failCount);
+                _lblStatus.Text = AppLang.IsEn
+                    ? string.Format("Finished · Succeeded: {0} / Failed: {1}", successCount, failCount)
+                    : string.Format("작업 종료 · 성공 {0}개 / 실패 {1}개", successCount, failCount);
+
+                int instNow = 0;
+                foreach (AppCardModel c in _allCards) { if (c.IsInstalled) instNow++; }
+                _lastScanInstalled = instNow;
+                _lblSidebarDetail.Text = string.Format("{0} / {1}", instNow, _allCards.Count);
+                _sidebarMiniBar.Value = instNow;
 
                 StringBuilder msg = new StringBuilder();
-                msg.AppendFormat("BootBox 설치 작업이 완료되었습니다!\n\n- 성공 / 완료: {0}개\n- 실패: {1}개", successCount, failCount);
-                if (failedNames.Count > 0)
+                if (AppLang.IsEn)
                 {
-                    msg.Append("\n\n[확인 필요 항목]\n- " + string.Join("\n- ", failedNames.ToArray()));
+                    msg.AppendFormat("BootBox installation task completed!\n\n- Succeeded: {0}\n- Failed: {1}", successCount, failCount);
+                    if (failedNames.Count > 0)
+                    {
+                        msg.Append("\n\n[Needs Attention]\n- " + string.Join("\n- ", failedNames.ToArray()));
+                    }
+                    msg.Append("\n\n* Newly installed CLI tools (agy, claude, copilot, gcc, python, etc.) will be available on PATH when you open a new terminal.");
                 }
-                msg.Append("\n\n* 새로 설치된 CLI 도구(agy, claude, copilot, gcc, python 등)는 새 터미널 창을 열면 PATH가 적용됩니다.");
+                else
+                {
+                    msg.AppendFormat("BootBox 설치 작업이 완료되었습니다!\n\n- 성공 / 완료: {0}개\n- 실패: {1}개", successCount, failCount);
+                    if (failedNames.Count > 0)
+                    {
+                        msg.Append("\n\n[확인 필요 항목]\n- " + string.Join("\n- ", failedNames.ToArray()));
+                    }
+                    msg.Append("\n\n* 새로 설치된 CLI 도구(agy, claude, copilot, gcc, python 등)는 새 터미널 창을 열면 PATH가 적용됩니다.");
+                }
 
-                MessageBox.Show(this, msg.ToString(), "BootBox 자동 설치 완료", MessageBoxButtons.OK, MessageBoxIcon.Information);
-            });
+                MessageBox.Show(
+                    Window,
+                    msg.ToString(),
+                    AppLang.T("BootBox 자동 설치 완료", "BootBox Setup Finished"),
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Information
+                );
+            }));
         }
 
         public string RunSelfTestSummary()
         {
-            UpdateColumnWidths();
+            SecurityValidator.RunSecuritySelfTests();
+            // 로드된 전체 apps.json 항목이 보안 화이트리스트 규칙을 만족하는지 전수 검증
+            foreach (AppCardModel card in _allCards)
+            {
+                ValidateSingleAppItemSecurity(card.Item);
+            }
+
+            // 지원 분류 필터 동작 검증 (WINGET / NON_WINGET / PKG_EXT / ALL)
+            SetSupportFilter("WINGET");
+            int wingetSupportedCount = _visibleCards.Count;
+            SetSupportFilter("NON_WINGET");
+            int manualCount = _visibleCards.Count;
+            SetSupportFilter("PKG_EXT");
+            int pkgExtCount = _visibleCards.Count;
+            SetSupportFilter("ALL");
+            if (wingetSupportedCount == 0 || manualCount == 0 ||
+                (wingetSupportedCount + manualCount + pkgExtCount) != _allCards.Count)
+            {
+                throw new InvalidOperationException("Support classification self-test failed.");
+            }
+
+            // 한/영(KO <-> EN) 실시간 언어 전환 및 Win32(1223 취소) 영문 메시지 검증
+            bool origEn = AppLang.IsEn;
+            ToggleLanguage(true, false);
+            if (_btnStart.Content.ToString() != "Install Selected" || !_categories[0].Label.Equals("All Items"))
+            {
+                throw new InvalidOperationException("English localization self-test failed.");
+            }
+            Win32Exception simCancel = new Win32Exception(1223);
+            if (!AppLang.IsUacCancelled(simCancel) ||
+                AppLang.DescribeError(simCancel) != "The operation was canceled by the user.")
+            {
+                throw new InvalidOperationException("English Win32 cancel error description self-test failed.");
+            }
+            ToggleLanguage(false, false);
+            if (_btnStart.Content.ToString() != "선택 항목 설치 시작" || !_categories[0].Label.Equals("전체 보기"))
+            {
+                throw new InvalidOperationException("Korean localization self-test failed.");
+            }
+            ToggleLanguage(origEn, false);
+
+            // 목록 편집 & winget 지원 확인 팝업 XAML 파싱 및 컨트롤 바인딩 검증
+            EditCatalogDialogController dlgProbe = new EditCatalogDialogController(this);
+            if (dlgProbe.Dialog == null)
+            {
+                throw new InvalidOperationException("EditCatalogDialog XAML self-test failed.");
+            }
+
             int installed = ScanInstalledStatus();
             return string.Format(
-                "SELFTEST_OK: DPI={0:0.##} Items={1} Groups={2} Installed={3} StartBtn={4}x{5}",
-                _dpiScale, _listView.Items.Count, _listView.Groups.Count, installed, _btnStart.Width, _btnStart.Height
+                "SELFTEST_OK: UI=WPF-ORCA-Monochrome Lang=KO+EN Security=Hardened Items={0} Categories={1} Winget={2} NonWinget={3} PkgExt={4} Installed={5} LogVisible={6}",
+                _allCards.Count, _categories.Count - 1, wingetSupportedCount, manualCount, pkgExtCount, installed, _logVisible
+            );
+        }
+    }
+
+    public class EditCatalogDialogController
+    {
+        private readonly MainWindowController _ownerCtrl;
+        public Window Dialog { get; private set; }
+
+        private TextBlock _lblDlgTitle;
+        private TextBlock _lblDlgSub;
+        private Button _btnDlgLang;
+        private TextBox _txtQuery;
+        private TextBlock _lblQueryPlaceholder;
+        private Button _btnCheck;
+        private Border _bannerBd;
+        private System.Windows.Shapes.Ellipse _bannerDot;
+        private TextBlock _lblBannerTitle;
+        private TextBlock _lblBannerSub;
+        private TextBlock _lblColName;
+        private TextBlock _lblColId;
+        private TextBlock _lblColVer;
+        private ListBox _lstResults;
+        private Button _btnCopyId;
+        private Button _btnCopyWingetJson;
+        private Button _btnCopyManualJson;
+        private TextBlock _lblCopyFeedback;
+        private Button _btnOpenInstallers;
+        private Button _btnReloadCatalog;
+        private Button _btnOpenNotepad;
+        private Button _btnClose;
+
+        private readonly ObservableCollection<WingetSearchItem> _results = new ObservableCollection<WingetSearchItem>();
+        private volatile bool _isSearching;
+
+        private const string DialogXaml = @"
+<Window xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
+        xmlns:x='http://schemas.microsoft.com/winfx/2006/xaml'
+        Title='목록 편집 &amp; winget 지원 확인'
+        Width='750' Height='585' MinWidth='670' MinHeight='520'
+        WindowStartupLocation='CenterOwner'
+        Background='#292C33'
+        Foreground='#F2F2F2'
+        FontFamily='Segoe UI Variable Text, Segoe UI, Malgun Gothic'
+        TextOptions.TextFormattingMode='Display'
+        UseLayoutRounding='True'
+        SnapsToDevicePixels='True'>
+
+  <Window.Resources>
+    <Style x:Key='PrimaryBtn' TargetType='Button'>
+      <Setter Property='Background' Value='#E5E5E5'/>
+      <Setter Property='Foreground' Value='#171717'/>
+      <Setter Property='FontWeight' Value='SemiBold'/>
+      <Setter Property='FontSize' Value='12.5'/>
+      <Setter Property='Padding' Value='16,8'/>
+      <Setter Property='Cursor' Value='Hand'/>
+      <Setter Property='Template'>
+        <Setter.Value>
+          <ControlTemplate TargetType='Button'>
+            <Border x:Name='bd' Background='{TemplateBinding Background}' CornerRadius='7' Padding='{TemplateBinding Padding}'>
+              <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property='IsMouseOver' Value='True'>
+                <Setter TargetName='bd' Property='Background' Value='#FFFFFF'/>
+              </Trigger>
+              <Trigger Property='IsPressed' Value='True'>
+                <Setter TargetName='bd' Property='Background' Value='#CCCCCC'/>
+              </Trigger>
+              <Trigger Property='IsEnabled' Value='False'>
+                <Setter TargetName='bd' Property='Background' Value='#3A3C42'/>
+                <Setter Property='Foreground' Value='#787B82'/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key='SubtleBtn' TargetType='Button'>
+      <Setter Property='Background' Value='#34363E'/>
+      <Setter Property='Foreground' Value='#E4E4E7'/>
+      <Setter Property='BorderBrush' Value='#484B55'/>
+      <Setter Property='BorderThickness' Value='1'/>
+      <Setter Property='FontSize' Value='12'/>
+      <Setter Property='FontWeight' Value='Medium'/>
+      <Setter Property='Padding' Value='12,7'/>
+      <Setter Property='Cursor' Value='Hand'/>
+      <Setter Property='Template'>
+        <Setter.Value>
+          <ControlTemplate TargetType='Button'>
+            <Border x:Name='bd' Background='{TemplateBinding Background}' BorderBrush='{TemplateBinding BorderBrush}' BorderThickness='{TemplateBinding BorderThickness}' CornerRadius='7' Padding='{TemplateBinding Padding}'>
+              <ContentPresenter HorizontalAlignment='Center' VerticalAlignment='Center'/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property='IsMouseOver' Value='True'>
+                <Setter TargetName='bd' Property='Background' Value='#40434D'/>
+                <Setter TargetName='bd' Property='BorderBrush' Value='#5F6370'/>
+                <Setter Property='Foreground' Value='#FFFFFF'/>
+              </Trigger>
+              <Trigger Property='IsEnabled' Value='False'>
+                <Setter TargetName='bd' Property='Opacity' Value='0.42'/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style TargetType='ListBoxItem'>
+      <Setter Property='Padding' Value='0'/>
+      <Setter Property='Margin' Value='0,0,0,4'/>
+      <Setter Property='Cursor' Value='Hand'/>
+      <Setter Property='Template'>
+        <Setter.Value>
+          <ControlTemplate TargetType='ListBoxItem'>
+            <Border x:Name='rowBd' Background='#2B2D33' BorderBrush='#3A3D46' BorderThickness='1' CornerRadius='7' Padding='12,8'>
+              <ContentPresenter/>
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property='IsMouseOver' Value='True'>
+                <Setter TargetName='rowBd' Property='Background' Value='#353840'/>
+                <Setter TargetName='rowBd' Property='BorderBrush' Value='#525663'/>
+              </Trigger>
+              <Trigger Property='IsSelected' Value='True'>
+                <Setter TargetName='rowBd' Property='Background' Value='#3C3F48'/>
+                <Setter TargetName='rowBd' Property='BorderBrush' Value='#E5E5E5'/>
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+  </Window.Resources>
+
+  <Grid>
+    <Grid.RowDefinitions>
+      <RowDefinition Height='Auto'/>
+      <RowDefinition Height='*'/>
+      <RowDefinition Height='Auto'/>
+    </Grid.RowDefinitions>
+
+    <!-- Header (ORCA #2A2A2A) -->
+    <Border Grid.Row='0' Background='#2A2A2A' BorderBrush='#3D3D3D' BorderThickness='0,0,0,1' Padding='24,18'>
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width='*'/>
+          <ColumnDefinition Width='Auto'/>
+        </Grid.ColumnDefinitions>
+        <StackPanel Grid.Column='0' Margin='0,0,12,0'>
+          <TextBlock x:Name='LblDlgTitle' Text='목록(apps.json) 편집 &amp; winget 지원 여부 확인' FontSize='16.5' FontWeight='Bold' Foreground='#F5F5F5'/>
+          <TextBlock x:Name='LblDlgSub' Text='새로 추가할 프로그램 이름을 검색해 winget 공식 저장소 지원 여부와 패키지 ID를 확인한 뒤 목록을 편집하세요.' FontSize='12' Foreground='#A6AAB4' Margin='0,4,0,0' TextTrimming='CharacterEllipsis'/>
+        </StackPanel>
+        <Button x:Name='BtnDlgLang' Grid.Column='1' Style='{StaticResource SubtleBtn}' Content='KO | EN' Padding='10,5' FontSize='11.2' VerticalAlignment='Center'/>
+      </Grid>
+    </Border>
+
+    <!-- Body -->
+    <Grid Grid.Row='1' Margin='24,16,24,12'>
+      <Grid.RowDefinitions>
+        <RowDefinition Height='Auto'/>
+        <RowDefinition Height='Auto'/>
+        <RowDefinition Height='Auto'/>
+        <RowDefinition Height='*'/>
+        <RowDefinition Height='Auto'/>
+      </Grid.RowDefinitions>
+
+      <!-- Search Input Row -->
+      <Grid Grid.Row='0' Margin='0,0,0,12'>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width='*'/>
+          <ColumnDefinition Width='Auto'/>
+        </Grid.ColumnDefinitions>
+        <Border Grid.Column='0' Background='#34363E' BorderBrush='#484B56' BorderThickness='1' CornerRadius='8' Padding='12,0' Height='38' Margin='0,0,10,0'>
+          <Grid VerticalAlignment='Center'>
+            <TextBlock x:Name='LblQueryPlaceholder' Text='🔍  추가할 프로그램 이름 입력 (예: Discord, Notion, Obsidian, PuTTY, HWP...)' Foreground='#8E929E' FontSize='12.5' VerticalAlignment='Center' IsHitTestVisible='False'/>
+            <TextBox x:Name='TxtQuery' Background='Transparent' Foreground='#F2F2F2' CaretBrush='#E5E5E5' BorderThickness='0' FontSize='12.5' VerticalAlignment='Center'/>
+          </Grid>
+        </Border>
+        <Button x:Name='BtnCheck' Grid.Column='1' Style='{StaticResource PrimaryBtn}' Content='winget 지원 확인' IsDefault='True' Height='38'/>
+      </Grid>
+
+      <!-- Verdict Status Banner -->
+      <Border x:Name='BannerBd' Grid.Row='1' Background='#33363E' BorderBrush='#464954' BorderThickness='1' CornerRadius='9' Padding='14,10' Margin='0,0,0,10'>
+        <StackPanel>
+          <StackPanel Orientation='Horizontal' VerticalAlignment='Center'>
+            <Ellipse x:Name='BannerDot' Width='8' Height='8' Fill='#8E929E' Margin='0,0,8,0' VerticalAlignment='Center'/>
+            <TextBlock x:Name='LblBannerTitle' Text='지원 여부 확인 대기 중' FontSize='12.8' FontWeight='SemiBold' Foreground='#EAEAEA' VerticalAlignment='Center'/>
+          </StackPanel>
+          <TextBlock x:Name='LblBannerSub'
+                     Text='winget 지원 시 패키지 ID로 자동 다운로드되며, 미지원 시 installers 폴더에 설치파일(.exe/.msi)을 넣어 등록할 수 있습니다.'
+                     FontSize='11.5' Foreground='#A6AAB4' Margin='16,3,0,0' TextWrapping='Wrap'/>
+        </StackPanel>
+      </Border>
+
+      <!-- Column Header -->
+      <Grid Grid.Row='2' Margin='12,2,18,5'>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width='*'/>
+          <ColumnDefinition Width='230'/>
+          <ColumnDefinition Width='95'/>
+        </Grid.ColumnDefinitions>
+        <TextBlock x:Name='LblColName' Grid.Column='0' Text='프로그램 이름' FontSize='11.2' FontWeight='SemiBold' Foreground='#969AA6'/>
+        <TextBlock x:Name='LblColId' Grid.Column='1' Text='winget 패키지 ID' FontSize='11.2' FontWeight='SemiBold' Foreground='#969AA6'/>
+        <TextBlock x:Name='LblColVer' Grid.Column='2' Text='버전' FontSize='11.2' FontWeight='SemiBold' Foreground='#969AA6' HorizontalAlignment='Right'/>
+      </Grid>
+
+      <!-- Results ListBox (ORCA #171717) -->
+      <Border Grid.Row='3' Background='#171717' BorderBrush='#3D3D3D' BorderThickness='1' CornerRadius='9' Padding='8'>
+        <ListBox x:Name='LstResults' Background='Transparent' BorderThickness='0' ScrollViewer.HorizontalScrollBarVisibility='Disabled'>
+          <ListBox.ItemTemplate>
+            <DataTemplate>
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width='*'/>
+                  <ColumnDefinition Width='230'/>
+                  <ColumnDefinition Width='95'/>
+                </Grid.ColumnDefinitions>
+                <TextBlock Grid.Column='0' Text='{Binding Name}' FontSize='12.5' FontWeight='SemiBold' Foreground='#F3F4F6' TextTrimming='CharacterEllipsis' Margin='0,0,10,0' VerticalAlignment='Center'/>
+                <TextBlock Grid.Column='1' Text='{Binding PackageId}' FontFamily='Consolas' FontSize='12' FontWeight='SemiBold' Foreground='#E5E5E5' TextTrimming='CharacterEllipsis' Margin='0,0,8,0' VerticalAlignment='Center'/>
+                <TextBlock Grid.Column='2' Text='{Binding Version}' FontSize='11.5' Foreground='#A3A3A3' HorizontalAlignment='Right' TextTrimming='CharacterEllipsis' VerticalAlignment='Center'/>
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+      </Border>
+
+      <!-- Copy Helper Row -->
+      <Grid Grid.Row='4' Margin='0,10,0,0'>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width='Auto'/>
+          <ColumnDefinition Width='*'/>
+        </Grid.ColumnDefinitions>
+        <StackPanel Grid.Column='0' Orientation='Horizontal'>
+          <Button x:Name='BtnCopyId' Style='{StaticResource SubtleBtn}' Content='선택 ID 복사' IsEnabled='False' Margin='0,0,6,0'/>
+          <Button x:Name='BtnCopyWingetJson' Style='{StaticResource SubtleBtn}' Content='winget용 JSON 복사' IsEnabled='False' Margin='0,0,6,0'/>
+          <Button x:Name='BtnCopyManualJson' Style='{StaticResource SubtleBtn}' Content='미지원(installers)용 JSON 복사'/>
+        </StackPanel>
+        <TextBlock x:Name='LblCopyFeedback' Grid.Column='1' Text='' FontSize='11.5' Foreground='#86EFAC' VerticalAlignment='Center' HorizontalAlignment='Right' TextTrimming='CharacterEllipsis' Margin='10,0,0,0'/>
+      </Grid>
+    </Grid>
+
+    <!-- Footer (ORCA #2A2A2A) -->
+    <Border Grid.Row='2' Background='#2A2A2A' BorderBrush='#3D3D3D' BorderThickness='0,1,0,0' Padding='24,14'>
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width='Auto'/>
+          <ColumnDefinition Width='*'/>
+          <ColumnDefinition Width='Auto'/>
+        </Grid.ColumnDefinitions>
+
+        <Button x:Name='BtnOpenInstallers' Grid.Column='0' Style='{StaticResource SubtleBtn}' Content='📁  installers 폴더 열기'/>
+
+        <StackPanel Grid.Column='2' Orientation='Horizontal'>
+          <Button x:Name='BtnReloadCatalog' Style='{StaticResource SubtleBtn}' Content='↻  저장한 목록 즉시 반영' Margin='0,0,8,0'/>
+          <Button x:Name='BtnOpenNotepad' Style='{StaticResource PrimaryBtn}' Content='✎  apps.json 메모장 열기' Margin='0,0,8,0'/>
+          <Button x:Name='BtnClose' Style='{StaticResource SubtleBtn}' Content='닫기'/>
+        </StackPanel>
+      </Grid>
+    </Border>
+  </Grid>
+</Window>
+";
+
+        public EditCatalogDialogController(MainWindowController ownerCtrl)
+        {
+            _ownerCtrl = ownerCtrl;
+            Dialog = (Window)XamlReader.Parse(DialogXaml);
+            if (ownerCtrl.Window != null && ownerCtrl.Window.IsLoaded)
+            {
+                Dialog.Owner = ownerCtrl.Window;
+            }
+            Dialog.Icon = ownerCtrl.Window != null ? ownerCtrl.Window.Icon : null;
+            Dialog.SourceInitialized += delegate
+            {
+                NativeDwm.ApplyDarkTitleBar(Dialog, 0x002A2A2A);
+            };
+
+            _lblDlgTitle = (TextBlock)Dialog.FindName("LblDlgTitle");
+            _lblDlgSub = (TextBlock)Dialog.FindName("LblDlgSub");
+            _btnDlgLang = (Button)Dialog.FindName("BtnDlgLang");
+            _txtQuery = (TextBox)Dialog.FindName("TxtQuery");
+            _lblQueryPlaceholder = (TextBlock)Dialog.FindName("LblQueryPlaceholder");
+            _btnCheck = (Button)Dialog.FindName("BtnCheck");
+            _bannerBd = (Border)Dialog.FindName("BannerBd");
+            _bannerDot = (System.Windows.Shapes.Ellipse)Dialog.FindName("BannerDot");
+            _lblBannerTitle = (TextBlock)Dialog.FindName("LblBannerTitle");
+            _lblBannerSub = (TextBlock)Dialog.FindName("LblBannerSub");
+            _lblColName = (TextBlock)Dialog.FindName("LblColName");
+            _lblColId = (TextBlock)Dialog.FindName("LblColId");
+            _lblColVer = (TextBlock)Dialog.FindName("LblColVer");
+            _lstResults = (ListBox)Dialog.FindName("LstResults");
+            _btnCopyId = (Button)Dialog.FindName("BtnCopyId");
+            _btnCopyWingetJson = (Button)Dialog.FindName("BtnCopyWingetJson");
+            _btnCopyManualJson = (Button)Dialog.FindName("BtnCopyManualJson");
+            _lblCopyFeedback = (TextBlock)Dialog.FindName("LblCopyFeedback");
+            _btnOpenInstallers = (Button)Dialog.FindName("BtnOpenInstallers");
+            _btnReloadCatalog = (Button)Dialog.FindName("BtnReloadCatalog");
+            _btnOpenNotepad = (Button)Dialog.FindName("BtnOpenNotepad");
+            _btnClose = (Button)Dialog.FindName("BtnClose");
+
+            _lstResults.ItemsSource = _results;
+
+            LanguageDropdownHelper.Attach(
+                Dialog,
+                _btnDlgLang,
+                delegate { return AppLang.IsEn; },
+                delegate(bool selectEn)
+                {
+                    _ownerCtrl.ToggleLanguage(selectEn, true);
+                    ApplyDialogLanguage();
+                }
+            );
+
+            _txtQuery.TextChanged += delegate
+            {
+                _lblQueryPlaceholder.Visibility = string.IsNullOrEmpty(_txtQuery.Text)
+                    ? Visibility.Visible
+                    : Visibility.Collapsed;
+            };
+
+            _lstResults.SelectionChanged += delegate
+            {
+                bool hasSel = (_lstResults.SelectedItem as WingetSearchItem) != null;
+                _btnCopyId.IsEnabled = hasSel;
+                _btnCopyWingetJson.IsEnabled = hasSel;
+            };
+
+            _btnCheck.Click += delegate { StartWingetSearch(); };
+            _btnCopyId.Click += delegate { CopySelectedId(); };
+            _btnCopyWingetJson.Click += delegate { CopySelectedWingetJson(); };
+            _btnCopyManualJson.Click += delegate { CopyManualJsonTemplate(); };
+            _btnOpenInstallers.Click += delegate { _ownerCtrl.OpenInstallersFolder(); };
+            _btnOpenNotepad.Click += delegate
+            {
+                _ownerCtrl.OpenAppsJsonInNotepad(Dialog);
+                _lblCopyFeedback.Foreground = ThemeBrushes.InfoFg;
+                _lblCopyFeedback.Text = AppLang.T(
+                    "메모장에서 저장 후 [저장한 목록 즉시 반영]을 누르세요.",
+                    "Save apps.json in Notepad, then click [Reload Saved List]."
+                );
+            };
+            _btnReloadCatalog.Click += delegate
+            {
+                int loadedCount;
+                string err;
+                if (_ownerCtrl.TryReloadCatalogAndRescan(out loadedCount, out err))
+                {
+                    _lblCopyFeedback.Foreground = ThemeBrushes.SuccessFg;
+                    _lblCopyFeedback.Text = AppLang.IsEn
+                        ? string.Format("✓ Reloaded catalog ({0} items)", loadedCount)
+                        : string.Format("✓ 목록 반영 완료 (총 {0}개 항목)", loadedCount);
+                }
+                else
+                {
+                    MessageBox.Show(
+                        Dialog,
+                        AppLang.T(
+                            "apps.json 파일을 읽는 중 형식 또는 보안 검증 오류가 발생했습니다.\n쉼표(,)나 따옴표(\")가 빠지지 않았는지 확인해 주세요.\n\n상세 내용:\n",
+                            "A syntax or security validation error occurred while reading apps.json.\nPlease check for missing commas or quotes.\n\nDetails:\n"
+                        ) + err,
+                        AppLang.T("목록 다시 불러오기 오류", "Catalog Reload Error"),
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Warning
+                    );
+                }
+            };
+            _btnClose.Click += delegate { Dialog.Close(); };
+
+            ApplyDialogLanguage();
+            Dialog.Loaded += delegate { _txtQuery.Focus(); };
+        }
+
+        private void ApplyDialogLanguage()
+        {
+            Dialog.Title = AppLang.T("목록(apps.json) 편집 & winget 지원 여부 확인", "Edit Catalog (apps.json) & Check winget Support");
+            _btnDlgLang.Content = AppLang.IsEn ? "🌐 English ▾" : "🌐 한국어 ▾";
+            _lblDlgTitle.Text = AppLang.T("목록(apps.json) 편집 & winget 지원 여부 확인", "Edit Catalog (apps.json) & Check winget Support");
+            _lblDlgSub.Text = AppLang.T(
+                "새로 추가할 프로그램 이름을 검색해 winget 공식 저장소 지원 여부와 패키지 ID를 확인한 뒤 목록을 편집하세요.",
+                "Search any app name to verify official winget availability & package ID before adding it to your list."
+            );
+            _lblQueryPlaceholder.Text = AppLang.T(
+                "🔍  추가할 프로그램 이름 입력 (예: Discord, Notion, Obsidian, PuTTY, HWP...)",
+                "🔍  Enter app name to check (e.g. Discord, Notion, Obsidian, PuTTY...)"
+            );
+            if (!_isSearching)
+            {
+                _btnCheck.Content = AppLang.T("winget 지원 확인", "Check winget");
+            }
+            if (_results.Count == 0 && !_isSearching)
+            {
+                SetBanner(
+                    ThemeBrushes.ChipInactiveBg, ThemeBrushes.ChipInactiveBorder, ThemeBrushes.NeutralDot, ThemeBrushes.InfoFg,
+                    AppLang.T("지원 여부 확인 대기 중", "Ready to check winget availability"),
+                    AppLang.T(
+                        "winget 지원 시 패키지 ID로 자동 다운로드되며, 미지원 시 installers 폴더에 설치파일(.exe/.msi)을 넣어 등록할 수 있습니다.",
+                        "Supported apps download automatically via package ID; unsupported apps can run from the installers\\ folder."
+                    )
+                );
+            }
+            _lblColName.Text = AppLang.T("프로그램 이름", "Program Name");
+            _lblColId.Text = AppLang.T("winget 패키지 ID", "winget Package ID");
+            _lblColVer.Text = AppLang.T("버전", "Version");
+            _btnCopyId.Content = AppLang.T("선택 ID 복사", "Copy ID");
+            _btnCopyWingetJson.Content = AppLang.T("winget용 JSON 복사", "Copy winget JSON");
+            _btnCopyManualJson.Content = AppLang.T("미지원(installers)용 JSON 복사", "Copy Manual JSON");
+            _btnOpenInstallers.Content = AppLang.T("📁  installers 폴더 열기", "📁  Open installers");
+            _btnReloadCatalog.Content = AppLang.T("↻  저장한 목록 즉시 반영", "↻  Reload Saved List");
+            _btnOpenNotepad.Content = AppLang.T("✎  apps.json 메모장 열기", "✎  Open apps.json");
+            _btnClose.Content = AppLang.T("닫기", "Close");
+        }
+
+        public void ShowDialog()
+        {
+            Dialog.ShowDialog();
+        }
+
+        private void SetBanner(Brush bg, Brush border, Brush dot, Brush titleFg, string title, string sub)
+        {
+            _bannerBd.Background = bg;
+            _bannerBd.BorderBrush = border;
+            _bannerDot.Fill = dot;
+            _lblBannerTitle.Foreground = titleFg;
+            _lblBannerTitle.Text = title;
+            _lblBannerSub.Text = sub;
+        }
+
+        private void StartWingetSearch()
+        {
+            if (_isSearching) return;
+
+            string cleanQuery;
+            if (!SecurityValidator.IsSafeSearchQuery(_txtQuery.Text, out cleanQuery))
+            {
+                SetBanner(
+                    ThemeBrushes.ErrorBg, ThemeBrushes.ErrorDot, ThemeBrushes.ErrorDot, ThemeBrushes.ErrorFg,
+                    AppLang.T("검색어를 확인해 주세요", "Invalid search query"),
+                    AppLang.T(
+                        "검색어는 한글·영문·숫자 위주로 1~64자 이내로 입력해 주세요 ('-'로 시작하거나 특수 셸 문자는 사용할 수 없습니다).",
+                        "Enter 1-64 letters/digits (cannot start with '-' or contain shell special characters)."
+                    )
+                );
+                return;
+            }
+
+            string wingetExe = MainWindowController.ResolveWingetExe();
+            if (wingetExe == null)
+            {
+                SetBanner(
+                    ThemeBrushes.ManualBadgeBg, ThemeBrushes.ManualBadgeBorder, ThemeBrushes.ManualBadgeFg, ThemeBrushes.ManualBadgeFg,
+                    AppLang.T("이 PC에서 winget.exe를 찾을 수 없습니다", "winget.exe was not found on this PC"),
+                    AppLang.T(
+                        "Microsoft Store에서 '앱 설치 관리자(App Installer)'를 업데이트한 뒤 다시 검색해 주세요.",
+                        "Please update 'App Installer' from Microsoft Store and try again."
+                    )
+                );
+                return;
+            }
+
+            _isSearching = true;
+            _btnCheck.IsEnabled = false;
+            _btnCheck.Content = AppLang.T("확인 중...", "Checking...");
+            _results.Clear();
+            _lblCopyFeedback.Text = "";
+
+            SetBanner(
+                ThemeBrushes.InfoBg, ThemeBrushes.ChipInactiveBorder, ThemeBrushes.InfoDot, ThemeBrushes.InfoFg,
+                AppLang.T("winget 공식 저장소를 조회하는 중...", "Querying official winget repository..."),
+                AppLang.IsEn
+                    ? "Searching official winget packages for '" + cleanQuery + "'..."
+                    : "'" + cleanQuery + "' 검색어로 자동 설치 지원 패키지를 찾고 있습니다."
+            );
+
+            Thread worker = new Thread(delegate()
+            {
+                string stdout = "";
+                string errMsg = null;
+                bool timedOut = false;
+
+                try
+                {
+                    ProcessStartInfo psi = new ProcessStartInfo();
+                    psi.FileName = wingetExe;
+                    psi.Arguments = string.Format("search --query \"{0}\" --source winget --accept-source-agreements --disable-interactivity -n 30", cleanQuery);
+                    psi.WorkingDirectory = Environment.SystemDirectory;
+                    psi.UseShellExecute = false;
+                    psi.EnvironmentVariables["NoDefaultCurrentDirectoryInExePath"] = "1";
+                    psi.RedirectStandardOutput = true;
+                    psi.RedirectStandardError = true;
+                    psi.CreateNoWindow = true;
+                    psi.StandardOutputEncoding = Encoding.UTF8;
+                    psi.StandardErrorEncoding = Encoding.UTF8;
+
+                    StringBuilder outSb = new StringBuilder();
+                    using (Process proc = new Process())
+                    {
+                        proc.StartInfo = psi;
+                        proc.OutputDataReceived += delegate(object s, DataReceivedEventArgs e)
+                        {
+                            if (e.Data != null)
+                            {
+                                lock (outSb) { outSb.AppendLine(e.Data); }
+                            }
+                        };
+                        proc.ErrorDataReceived += delegate(object s, DataReceivedEventArgs e) { };
+                        proc.Start();
+                        proc.BeginOutputReadLine();
+                        proc.BeginErrorReadLine();
+                        if (!proc.WaitForExit(20000))
+                        {
+                            timedOut = true;
+                            try { proc.Kill(); } catch { }
+                        }
+                        else
+                        {
+                            proc.WaitForExit();
+                        }
+                    }
+                    lock (outSb) { stdout = outSb.ToString(); }
+                }
+                catch (Exception ex)
+                {
+                    errMsg = AppLang.DescribeError(ex);
+                }
+
+                List<WingetSearchItem> parsed = (errMsg == null && !timedOut)
+                    ? WingetSearchParser.ParseSearchOutput(stdout)
+                    : new List<WingetSearchItem>();
+
+                try
+                {
+                    Dialog.Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        _isSearching = false;
+                        if (!Dialog.IsVisible) return;
+                        _btnCheck.IsEnabled = true;
+                        _btnCheck.Content = AppLang.T("winget 지원 확인", "Check winget");
+
+                        if (errMsg != null)
+                        {
+                            SetBanner(
+                                ThemeBrushes.ErrorBg, ThemeBrushes.ErrorDot, ThemeBrushes.ErrorDot, ThemeBrushes.ErrorFg,
+                                AppLang.T("winget 조회 중 오류가 발생했습니다", "winget query failed"),
+                                errMsg
+                            );
+                            return;
+                        }
+                        if (timedOut)
+                        {
+                            SetBanner(
+                                ThemeBrushes.ManualBadgeBg, ThemeBrushes.ManualBadgeBorder, ThemeBrushes.ManualBadgeFg, ThemeBrushes.ManualBadgeFg,
+                                AppLang.T("winget 응답 시간이 초과되었습니다 (20초)", "winget search timed out (20s)"),
+                                AppLang.T("인터넷 연결 상태를 확인한 뒤 다시 시도해 주세요.", "Please check your internet connection and try again.")
+                            );
+                            return;
+                        }
+
+                        _results.Clear();
+                        foreach (WingetSearchItem it in parsed) _results.Add(it);
+
+                        if (_results.Count > 0)
+                        {
+                            _lstResults.SelectedIndex = 0;
+                            SetBanner(
+                                ThemeBrushes.SuccessBg, ThemeBrushes.SuccessDot, ThemeBrushes.SuccessDot, ThemeBrushes.SuccessFg,
+                                AppLang.IsEn
+                                    ? string.Format("✓ Supported on winget ({0} matches found)", _results.Count)
+                                    : string.Format("✓ winget 자동 설치 지원 확인됨 ({0}개 검색됨)", _results.Count),
+                                AppLang.T(
+                                    "원하는 패키지를 선택하고 [winget용 JSON 복사]를 누른 뒤, [apps.json 메모장 열기]로 붙여넣으세요.",
+                                    "Select a package, click [Copy winget JSON], and paste it into apps.json."
+                                )
+                            );
+                        }
+                        else
+                        {
+                            SetBanner(
+                                ThemeBrushes.ManualBadgeBg, ThemeBrushes.ManualBadgeBorder, ThemeBrushes.ManualBadgeFg, ThemeBrushes.ManualBadgeFg,
+                                AppLang.IsEn
+                                    ? "⚠ Not found on winget (no matches for '" + cleanQuery + "')"
+                                    : "⚠ winget 미지원 (공식 저장소에서 '" + cleanQuery + "' 검색 결과 없음)",
+                                AppLang.T(
+                                    "이 프로그램은 설치 파일(.exe/.msi)을 [installers 폴더 열기]에 넣어두고 [미지원(installers)용 JSON 복사]로 등록하세요.",
+                                    "Place its .exe/.msi installer into [Open installers] and register it with [Copy Manual JSON]."
+                                )
+                            );
+                        }
+                    }));
+                }
+                catch { }
+            });
+            worker.IsBackground = true;
+            worker.Start();
+        }
+
+        private static string EscapeJsonString(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            return s.Replace("\\", "\\\\").Replace("\"", "\\\"");
+        }
+
+        private static string MakeSlugId(string raw)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) return "custom-app";
+            StringBuilder sb = new StringBuilder();
+            foreach (char c in raw.ToLowerInvariant())
+            {
+                if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')) sb.Append(c);
+                else if (sb.Length > 0 && sb[sb.Length - 1] != '-') sb.Append('-');
+            }
+            string res = sb.ToString().Trim('-');
+            return res.Length > 0 ? res : "custom-app";
+        }
+
+        private void CopySelectedId()
+        {
+            WingetSearchItem sel = _lstResults.SelectedItem as WingetSearchItem;
+            if (sel == null) return;
+            Clipboard.SetText(sel.PackageId);
+            _lblCopyFeedback.Foreground = ThemeBrushes.SuccessFg;
+            _lblCopyFeedback.Text = AppLang.T("✓ 패키지 ID 복사됨: ", "✓ Copied Package ID: ") + sel.PackageId;
+        }
+
+        private void CopySelectedWingetJson()
+        {
+            WingetSearchItem sel = _lstResults.SelectedItem as WingetSearchItem;
+            if (sel == null) return;
+
+            string safeId = MakeSlugId(sel.PackageId);
+            string safeRegPattern = Regex.Escape(sel.Name);
+            string snippet =
+                "  {\r\n" +
+                "    \"id\": \"" + EscapeJsonString(safeId) + "\",\r\n" +
+                "    \"category\": \"1. 필수 런타임 · 기본 유틸리티\",\r\n" +
+                "    \"categoryEn\": \"1. Core Runtimes & Utilities\",\r\n" +
+                "    \"name\": \"" + EscapeJsonString(sel.Name) + "\",\r\n" +
+                "    \"nameEn\": \"" + EscapeJsonString(sel.Name) + "\",\r\n" +
+                "    \"description\": \"winget 자동 설치 항목 (" + EscapeJsonString(sel.PackageId) + ")\",\r\n" +
+                "    \"descriptionEn\": \"Automated winget install (" + EscapeJsonString(sel.PackageId) + ")\",\r\n" +
+                "    \"defaultChecked\": true,\r\n" +
+                "    \"type\": \"winget\",\r\n" +
+                "    \"wingetIds\": [\r\n" +
+                "      \"" + EscapeJsonString(sel.PackageId) + "\"\r\n" +
+                "    ],\r\n" +
+                "    \"detectRegistryPattern\": \"" + EscapeJsonString(safeRegPattern) + "\"\r\n" +
+                "  }";
+
+            Clipboard.SetText(snippet);
+            _lblCopyFeedback.Foreground = ThemeBrushes.SuccessFg;
+            _lblCopyFeedback.Text = AppLang.T(
+                "✓ winget JSON 복사됨 — apps.json 마지막 } 뒤에 쉼표(,) 추가 후 붙여넣으세요.",
+                "✓ Copied winget JSON — add a comma after the last } in apps.json and paste."
+            );
+        }
+
+        private void CopyManualJsonTemplate()
+        {
+            string rawName = (_txtQuery.Text ?? "").Trim();
+            if (string.IsNullOrWhiteSpace(rawName)) rawName = "MyCustomApp";
+
+            StringBuilder patCore = new StringBuilder();
+            foreach (char c in rawName)
+            {
+                if (char.IsLetterOrDigit(c) || c == '-' || c == '_') patCore.Append(c);
+            }
+            string fileToken = patCore.Length > 0 ? patCore.ToString() : "SetupFile";
+            string safeId = MakeSlugId(fileToken);
+            string safeRegPattern = Regex.Escape(rawName);
+
+            string snippet =
+                "  {\r\n" +
+                "    \"id\": \"" + EscapeJsonString(safeId) + "\",\r\n" +
+                "    \"category\": \"7. 개발 패키지 · VS Code 확장 · 전공 툴\",\r\n" +
+                "    \"categoryEn\": \"7. Dev Packages, Extensions & Domain Tools\",\r\n" +
+                "    \"name\": \"" + EscapeJsonString(rawName) + "\",\r\n" +
+                "    \"nameEn\": \"" + EscapeJsonString(rawName) + "\",\r\n" +
+                "    \"description\": \"installers 폴더 내 설치파일 자동 실행 (없을 시 공식 다운로드 페이지 오픈)\",\r\n" +
+                "    \"descriptionEn\": \"Runs local installer from installers folder (or opens official page)\",\r\n" +
+                "    \"defaultChecked\": true,\r\n" +
+                "    \"type\": \"local-or-url\",\r\n" +
+                "    \"filePattern\": \"*" + EscapeJsonString(fileToken) + "*\",\r\n" +
+                "    \"url\": \"https://example.com\",\r\n" +
+                "    \"detectRegistryPattern\": \"" + EscapeJsonString(safeRegPattern) + "\"\r\n" +
+                "  }";
+
+            Clipboard.SetText(snippet);
+            _lblCopyFeedback.Foreground = ThemeBrushes.ManualBadgeFg;
+            _lblCopyFeedback.Text = AppLang.T(
+                "✓ 미지원(installers)용 JSON 복사됨 — url 수정 후 apps.json에 붙여넣으세요.",
+                "✓ Copied Manual JSON — update url and paste into apps.json."
             );
         }
     }
 
     public static class Program
     {
+        private static Mutex _appSingleInstanceMutex;
+
         public static bool IsAdministrator()
         {
             using (WindowsIdentity id = WindowsIdentity.GetCurrent())
@@ -1290,6 +4126,7 @@ namespace BootBox
             bool dryRun = false;
             bool selfTest = false;
             string selfTestOut = null;
+            string cliLang = null;
 
             for (int i = 0; i < args.Length; i++)
             {
@@ -1301,15 +4138,22 @@ namespace BootBox
                 {
                     selfTestOut = args[++i];
                 }
+                else if (a.Equals("--lang", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+                {
+                    cliLang = args[++i];
+                }
             }
+
+            AppLang.Initialize(cliLang);
 
             if (!selfTest && !noElevate && !IsAdministrator())
             {
                 try
                 {
                     ProcessStartInfo psi = new ProcessStartInfo();
-                    psi.FileName = Application.ExecutablePath;
-                    psi.Arguments = "--no-elevate" + (dryRun ? " --dry-run" : "");
+                    psi.FileName = Process.GetCurrentProcess().MainModule.FileName;
+                    psi.WorkingDirectory = AppDomain.CurrentDomain.BaseDirectory;
+                    psi.Arguments = "--no-elevate --lang " + (AppLang.IsEn ? "en" : "ko") + (dryRun ? " --dry-run" : "");
                     psi.Verb = "runas";
                     psi.UseShellExecute = true;
                     Process.Start(psi);
@@ -1317,28 +4161,44 @@ namespace BootBox
                 }
                 catch
                 {
-                    // UAC 취소 시 일반 권한으로 실행 유지
                 }
             }
 
-            Application.EnableVisualStyles();
-            Application.SetCompatibleTextRenderingDefault(false);
+            if (!selfTest)
+            {
+                bool alreadyOpen = false;
+                try
+                {
+                    bool createdNew;
+                    _appSingleInstanceMutex = new Mutex(true, @"Local\BootBox_MainApp_SingleInstance_v1", out createdNew);
+                    if (!createdNew) alreadyOpen = true;
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    alreadyOpen = true;
+                }
+
+                if (alreadyOpen)
+                {
+                    NativeDwm.ActivateExistingProcessWindow(Process.GetCurrentProcess().ProcessName);
+                    return 0;
+                }
+            }
 
             try
             {
-                using (MainForm form = new MainForm(dryRun))
+                Application app = new Application();
+                MainWindowController ctrl = new MainWindowController(dryRun);
+                if (selfTest)
                 {
-                    if (selfTest)
+                    string summary = ctrl.RunSelfTestSummary();
+                    if (!string.IsNullOrWhiteSpace(selfTestOut))
                     {
-                        string summary = form.RunSelfTestSummary();
-                        if (!string.IsNullOrWhiteSpace(selfTestOut))
-                        {
-                            File.WriteAllText(selfTestOut, summary, Encoding.UTF8);
-                        }
-                        return 0;
+                        File.WriteAllText(selfTestOut, summary, Encoding.UTF8);
                     }
-                    Application.Run(form);
+                    return 0;
                 }
+                app.Run(ctrl.Window);
                 return 0;
             }
             catch (Exception ex)
@@ -1348,7 +4208,12 @@ namespace BootBox
                     File.WriteAllText(selfTestOut, "SELFTEST_ERR: " + ex.ToString(), Encoding.UTF8);
                     return 1;
                 }
-                MessageBox.Show("BootBox 실행 오류:\n" + ex.Message, "BootBox 오류", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(
+                    AppLang.T("BootBox 실행 오류:\n", "BootBox Startup Error:\n") + AppLang.DescribeError(ex),
+                    AppLang.T("BootBox 오류", "BootBox Error"),
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Error
+                );
                 return 1;
             }
         }

@@ -13,7 +13,9 @@ $BuildDir = Join-Path $RepoRoot "build"
 $PayloadDir = Join-Path $BuildDir "payload"
 $DistDir = Join-Path $RepoRoot "dist"
 
-$Csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+$NetDir = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319"
+$WpfDir = Join-Path $NetDir "WPF"
+$Csc = Join-Path $NetDir "csc.exe"
 if (-not (Test-Path $Csc)) {
     throw ".NET Framework C# compiler not found at: $Csc"
 }
@@ -32,19 +34,22 @@ New-Item -ItemType Directory -Force -Path $PayloadDir | Out-Null
 New-Item -ItemType Directory -Force -Path (Join-Path $PayloadDir "installers") | Out-Null
 New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
 
-# 1. Compile BootBox.exe
+# 1. Compile BootBox.exe (WPF Modern Fluent UI)
 Write-Output "[1/4] Compiling BootBox.exe..."
-& $Csc /nologo /target:winexe /optimize+ `
+& $Csc /nologo /utf8output /codepage:65001 /target:winexe /optimize+ `
     "/out:$PayloadDir\BootBox.exe" `
     "/win32icon:$IconPath" `
     "/win32manifest:$ManifestPath" `
-    /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Runtime.Serialization.dll /r:System.Xml.dll `
+    /r:System.dll /r:System.Core.dll /r:System.Runtime.Serialization.dll /r:System.Xml.dll /r:System.Xaml.dll `
+    "/r:$WpfDir\WindowsBase.dll" `
+    "/r:$WpfDir\PresentationCore.dll" `
+    "/r:$WpfDir\PresentationFramework.dll" `
     "$SrcDir\BootBoxApp.cs"
 if ($LASTEXITCODE -ne 0) { throw "Failed to compile BootBox.exe" }
 
 # 2. Compile Uninstall.exe
 Write-Output "[2/4] Compiling Uninstall.exe..."
-& $Csc /nologo /target:winexe /optimize+ `
+& $Csc /nologo /utf8output /codepage:65001 /target:winexe /optimize+ `
     "/out:$PayloadDir\Uninstall.exe" `
     "/win32icon:$IconPath" `
     "/win32manifest:$ManifestPath" `
@@ -72,22 +77,29 @@ $ZipPath = Join-Path $BuildDir "payload.zip"
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [System.IO.Compression.ZipFile]::CreateFromDirectory($PayloadDir, $ZipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
 
-# 4. Compile single-file BootBox_Setup.exe
+# 4. Compile single-file BootBox_Setup.exe (WPF Modern Fluent UI)
 $SetupExe = Join-Path $DistDir "BootBox_Setup.exe"
 Write-Output "[4/4] Compiling dist\BootBox_Setup.exe..."
-& $Csc /nologo /target:winexe /optimize+ `
+& $Csc /nologo /utf8output /codepage:65001 /target:winexe /optimize+ `
     "/out:$SetupExe" `
     "/win32icon:$IconPath" `
     "/win32manifest:$ManifestPath" `
     "/resource:$ZipPath,BootBox.Payload.zip" `
-    /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll `
+    /r:System.dll /r:System.Core.dll /r:System.Windows.Forms.dll /r:System.Xaml.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll `
+    "/r:$WpfDir\WindowsBase.dll" `
+    "/r:$WpfDir\PresentationCore.dll" `
+    "/r:$WpfDir\PresentationFramework.dll" `
     "$SrcDir\Installer.cs"
 if ($LASTEXITCODE -ne 0) { throw "Failed to compile BootBox_Setup.exe" }
 
+$hashObj = Get-FileHash -Path $SetupExe -Algorithm SHA256
+$hashLine = "$($hashObj.Hash.ToLowerInvariant())  BootBox_Setup.exe"
+[System.IO.File]::WriteAllText("$SetupExe.sha256", "$hashLine`r`n", (New-Object System.Text.UTF8Encoding($false)))
 Write-Output "Build complete: $SetupExe ($((Get-Item $SetupExe).Length) bytes)"
+Write-Output "SHA256: $($hashObj.Hash.ToLowerInvariant())"
 
 if ($RunTests) {
-    Write-Output "Running end-to-end verification..."
+    Write-Output "Running end-to-end verification (install -> selftest -> uninstall)..."
     $verifyDir = Join-Path $BuildDir "verify-install"
     $p1 = Start-Process -FilePath $SetupExe -ArgumentList "--test-install `"$verifyDir`"" -Wait -PassThru
     if ($p1.ExitCode -ne 0) { throw "Installer --test-install failed with code $($p1.ExitCode)" }
@@ -96,4 +108,9 @@ if ($RunTests) {
     $p2 = Start-Process -FilePath (Join-Path $verifyDir "BootBox.exe") -ArgumentList "--selftest --selftest-out `"$stOut`"" -Wait -PassThru
     if ($p2.ExitCode -ne 0) { throw "BootBox.exe --selftest failed with code $($p2.ExitCode)" }
     Write-Output ([System.IO.File]::ReadAllText($stOut, [System.Text.Encoding]::UTF8))
+
+    $p3 = Start-Process -FilePath $SetupExe -ArgumentList "--test-uninstall `"$verifyDir`"" -Wait -PassThru
+    if ($p3.ExitCode -ne 0) { throw "Installer --test-uninstall failed with code $($p3.ExitCode)" }
+    if (Test-Path $verifyDir) { throw "Uninstall verification failed: directory still exists ($verifyDir)" }
+    Write-Output "UNINSTALL_TEST_OK: Verified clean removal of $verifyDir"
 }

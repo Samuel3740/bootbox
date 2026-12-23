@@ -26,28 +26,34 @@ function New-BootBoxBitmap {
     $path.AddArc($pad, $pad + $rectSize - $d, $d, $d, 90, 90)
     $path.CloseFigure()
 
+    # ORCA Matte Charcoal Gradient (#383838 -> #1F1F1F) with subtle #525252 border
     $rect = New-Object System.Drawing.RectangleF($pad, $pad, $rectSize, $rectSize)
     $grad = New-Object System.Drawing.Drawing2D.LinearGradientBrush(
         $rect,
-        [System.Drawing.Color]::FromArgb(255, 34, 126, 242),
-        [System.Drawing.Color]::FromArgb(255, 20, 44, 84),
+        [System.Drawing.Color]::FromArgb(255, 56, 56, 58),
+        [System.Drawing.Color]::FromArgb(255, 28, 28, 30),
         45.0
     )
     $g.FillPath($grad, $path)
 
+    $borderWidth = [Math]::Max(1.0, [float]($Size * 0.035))
+    $borderPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(255, 84, 84, 88), $borderWidth)
+    $g.DrawPath($borderPen, $path)
+
+    # Crisp Off-White (#EDEDED) Glyph
     $penWidth = [Math]::Max(1.6, [float]($Size * 0.075))
-    $whitePen = New-Object System.Drawing.Pen([System.Drawing.Color]::White, $penWidth)
-    $whitePen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
-    $whitePen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
-    $whitePen.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round
+    $glyphPen = New-Object System.Drawing.Pen([System.Drawing.Color]::FromArgb(255, 237, 237, 237), $penWidth)
+    $glyphPen.StartCap = [System.Drawing.Drawing2D.LineCap]::Round
+    $glyphPen.EndCap = [System.Drawing.Drawing2D.LineCap]::Round
+    $glyphPen.LineJoin = [System.Drawing.Drawing2D.LineJoin]::Round
 
     $cx = [float]($Size * 0.5)
     $topY = [float]($Size * 0.24)
     $midY = [float]($Size * 0.56)
     $wingX = [float]($Size * 0.16)
-    $g.DrawLine($whitePen, $cx, $topY, $cx, $midY)
-    $g.DrawLine($whitePen, $cx - $wingX, $midY - $wingX * 0.85, $cx, $midY)
-    $g.DrawLine($whitePen, $cx + $wingX, $midY - $wingX * 0.85, $cx, $midY)
+    $g.DrawLine($glyphPen, $cx, $topY, $cx, $midY)
+    $g.DrawLine($glyphPen, $cx - $wingX, $midY - $wingX * 0.85, $cx, $midY)
+    $g.DrawLine($glyphPen, $cx + $wingX, $midY - $wingX * 0.85, $cx, $midY)
 
     $trayLeft = [float]($Size * 0.25)
     $trayRight = [float]($Size * 0.75)
@@ -59,9 +65,10 @@ function New-BootBoxBitmap {
         (New-Object System.Drawing.PointF($trayRight, $trayBot)),
         (New-Object System.Drawing.PointF($trayRight, $trayTop))
     )
-    $g.DrawLines($whitePen, $pts)
+    $g.DrawLines($glyphPen, $pts)
 
-    $whitePen.Dispose()
+    $glyphPen.Dispose()
+    $borderPen.Dispose()
     $grad.Dispose()
     $path.Dispose()
     $g.Dispose()
