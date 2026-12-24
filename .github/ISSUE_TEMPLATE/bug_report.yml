@@ -1,0 +1,54 @@
+name: Bug report
+description: Something in BootBox does not work / 버그 신고
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        English or Korean is fine. 한국어로 작성하셔도 됩니다.
+        For security problems, use the private report in the **Security** tab instead.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What happened? / 어떤 문제가 있었나요?
+      description: Include what you expected to happen. Add a screenshot if it helps.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce / 재현 방법
+      placeholder: |
+        1. Select ...
+        2. Click ...
+    validations:
+      required: true
+  - type: input
+    id: app
+    attributes:
+      label: Item being installed / 설치하던 항목
+      placeholder: Git
+  - type: input
+    id: version
+    attributes:
+      label: BootBox version / BootBox 버전
+      description: Shown in Windows Settings > Apps > Installed apps.
+      placeholder: 1.0.0
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version / Windows 버전
+      description: Run `winver` to check.
+      placeholder: Windows 11 25H2
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log / 로그
+      description: |
+        Paste the relevant part of the newest file in `C:\Program Files\BootBox\logs`.
+        Logs can contain your Windows user name. Remove personal information first. / 개인정보는 지우고 붙여 넣어 주세요.
+      render: text

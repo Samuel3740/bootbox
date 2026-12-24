@@ -127,6 +127,15 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -RunTests
 | `scripts/build.ps1` | Build and test script |
 | `dist/` | Built setup file and its checksum |
 
+## Contributing
+
+Bug reports, app suggestions, and pull requests are welcome in English or Korean. See [CONTRIBUTING.md](CONTRIBUTING.md). Report security problems privately as described in [SECURITY.md](SECURITY.md).
+
+## Policies
+
+- [Code signing policy](CODE_SIGNING.md)
+- [Privacy policy](PRIVACY.md): BootBox collects no personal data and has no telemetry.
+
 ## License
 
 [MIT](LICENSE)

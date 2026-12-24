@@ -1,0 +1,29 @@
+name: App request
+description: Suggest an app for the list / 프로그램 추가 요청
+labels: [enhancement]
+body:
+  - type: input
+    id: name
+    attributes:
+      label: App name / 프로그램 이름
+    validations:
+      required: true
+  - type: input
+    id: site
+    attributes:
+      label: Official website / 공식 홈페이지
+      placeholder: https://
+    validations:
+      required: true
+  - type: input
+    id: winget
+    attributes:
+      label: winget package ID / winget 패키지 ID
+      description: Search with `winget search <name>`. Leave empty if there is none.
+      placeholder: 7zip.7zip
+  - type: textarea
+    id: reason
+    attributes:
+      label: Why is it useful on a new PC? / 새 PC에 왜 필요한가요?
+    validations:
+      required: true

@@ -127,6 +127,15 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build.ps1 -RunTests
 | `scripts/build.ps1` | 빌드 및 테스트 스크립트 |
 | `dist/` | 빌드된 설치 파일과 체크섬 |
 
+## 기여하기
+
+버그 신고, 프로그램 추가 요청, PR을 한국어와 영어로 받습니다. [CONTRIBUTING.md](CONTRIBUTING.md)를 참고하세요. 보안 문제는 [SECURITY.md](SECURITY.md)에 적힌 방법으로 비공개로 알려 주세요.
+
+## 정책
+
+- [코드 서명 정책 (Code signing policy)](CODE_SIGNING.md)
+- [개인정보 처리방침 (Privacy policy)](PRIVACY.md): BootBox는 개인정보를 수집하지 않으며 사용 통계도 보내지 않습니다.
+
 ## 라이선스
 
 [MIT](LICENSE)
