@@ -63,7 +63,7 @@ Write-Output "[1/4] Compiling BootBox.exe..."
     "/r:$WpfDir\WindowsBase.dll" `
     "/r:$WpfDir\PresentationCore.dll" `
     "/r:$WpfDir\PresentationFramework.dll" `
-    "$SrcDir\BootBoxApp.cs" "$SrcDir\AssemblyInfo.cs" "$SrcDir\ProtectedPaths.cs" "$SrcDir\StandardUser.cs"
+    "$SrcDir\BootBoxApp.cs" "$SrcDir\AssemblyInfo.cs" "$SrcDir\ProtectedPaths.cs" "$SrcDir\StandardUser.cs" "$SrcDir\HiddenConsole.cs"
 if ($LASTEXITCODE -ne 0) { throw "Failed to compile BootBox.exe" }
 
 # 2. Compile Uninstall.exe

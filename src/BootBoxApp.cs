@@ -118,9 +118,11 @@ namespace BootBox
             return false;
         }
 
-        public static string DescribeError(Exception ex)
+        public static string DescribeError(Exception ex, bool english = false)
         {
-            if (ex == null) return T("알 수 없는 오류가 발생했습니다.", "An unknown error occurred.");
+            english = english || IsEn;
+            Func<string, string, string> t = delegate(string ko, string en) { return english ? en : ko; };
+            if (ex == null) return t("알 수 없는 오류가 발생했습니다.", "An unknown error occurred.");
 
             Win32Exception w = ex as Win32Exception;
             if (w != null)
@@ -128,39 +130,39 @@ namespace BootBox
                 switch (w.NativeErrorCode)
                 {
                     case 1223:
-                        return T("사용자가 작업을 취소했습니다.", "The operation was canceled by the user.");
+                        return t("사용자가 작업을 취소했습니다.", "The operation was canceled by the user.");
                     case 5:
-                        return T("액세스가 거부되었습니다 (권한 부족).", "Access is denied (insufficient permissions).");
+                        return t("액세스가 거부되었습니다 (권한 부족).", "Access is denied (insufficient permissions).");
                     case 2:
                     case 3:
-                        return T("지정된 파일 또는 경로를 찾을 수 없습니다.", "The system cannot find the specified file or path.");
+                        return t("지정된 파일 또는 경로를 찾을 수 없습니다.", "The system cannot find the specified file or path.");
                     case 32:
-                        return T("다른 프로세스가 파일을 사용 중입니다.", "The file is currently in use by another process.");
+                        return t("다른 프로세스가 파일을 사용 중입니다.", "The file is currently in use by another process.");
                     default:
-                        return T("Windows 시스템 오류 (코드 ", "Windows system error (code ") + w.NativeErrorCode + ")";
+                        return t("Windows 시스템 오류 (코드 ", "Windows system error (code ") + w.NativeErrorCode + ")";
                 }
             }
             if (ex is UnauthorizedAccessException)
             {
-                return T(
+                return t(
                     "파일 또는 폴더에 접근할 수 없습니다 (권한 부족 또는 사용 중).",
                     "Access to the file or folder was denied (insufficient permissions or file in use)."
                 );
             }
             if (ex is FileNotFoundException || ex is DirectoryNotFoundException)
             {
-                return T("대상 파일 또는 폴더를 찾을 수 없습니다.", "The target file or directory could not be found.");
+                return t("대상 파일 또는 폴더를 찾을 수 없습니다.", "The target file or directory could not be found.");
             }
             if (ex is IOException)
             {
-                return T(
+                return t(
                     "파일 입출력 오류가 발생했습니다 (파일이 실행 중이거나 잠겨 있을 수 있습니다).",
                     "A file I/O error occurred (a file may be running or locked)."
                 );
             }
 
             string msg = ex.Message ?? "";
-            if (IsEn && ContainsKoreanChars(msg))
+            if (english && ContainsKoreanChars(msg))
             {
                 return string.Format("Validation or runtime error ({0}, 0x{1:X8}).", ex.GetType().Name, ex.HResult);
             }
@@ -695,12 +697,14 @@ namespace BootBox
     public class StepResult
     {
         public bool Success;
-        public string StatusText;
+        public string StatusKo;
+        public string StatusText; // 영어. 로그에도 쓴다
         // 설치 파일/페이지를 열기만 해서 사용자가 직접 설치를 마쳐야 하는 상태
         public bool NeedsManualSetup;
-        public StepResult(bool success, string statusText)
+        public StepResult(bool success, string statusKo, string statusText)
         {
             Success = success;
+            StatusKo = statusKo;
             StatusText = statusText;
         }
     }
@@ -878,7 +882,7 @@ namespace BootBox
                 File.WriteAllText(unsignedProbe, "unsigned");
                 bool probeSigned;
                 string probeSummary;
-                AuthenticodeVerifier.InspectFile(unsignedProbe, out probeSigned, out probeSummary);
+                AuthenticodeVerifier.InspectFile(unsignedProbe, out probeSigned, out probeSummary, out probeSummary);
                 if (probeSigned || string.IsNullOrWhiteSpace(probeSummary))
                 {
                     throw new InvalidOperationException("Security self-test failed: unsigned file misclassified.");
@@ -1159,10 +1163,11 @@ namespace BootBox
         [DllImport("wintrust.dll", ExactSpelling = true, SetLastError = false, CharSet = CharSet.Unicode)]
         private static extern uint WinVerifyTrust(IntPtr hwnd, [MarshalAs(UnmanagedType.LPStruct)] Guid pgActionID, ref WINTRUST_DATA pWVTData);
 
-        public static void InspectFile(string filePath, out bool isSignedAndValid, out string summary)
+        public static void InspectFile(string filePath, out bool isSignedAndValid, out string summary, out string summaryEn)
         {
             isSignedAndValid = false;
-            summary = AppLang.T("미서명 또는 서명 확인 불가 (출처 직접 확인 필요)", "Unsigned or unverifiable signature (check the source yourself)");
+            summaryEn = "Unsigned or unverifiable signature (check the source yourself)";
+            summary = AppLang.IsEn ? summaryEn : "미서명 또는 서명 확인 불가 (출처 직접 확인 필요)";
             if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return;
 
             WINTRUST_FILE_INFO fileInfo = new WINTRUST_FILE_INFO();
@@ -1194,7 +1199,7 @@ namespace BootBox
                 if (status == 0)
                 {
                     isSignedAndValid = true;
-                    string publisher = AppLang.T("신뢰된 게시자", "Trusted publisher");
+                    string publisher = "Trusted publisher";
                     try
                     {
                         X509Certificate rawCert = X509Certificate.CreateFromSignedFile(filePath);
@@ -1203,25 +1208,30 @@ namespace BootBox
                         if (!string.IsNullOrWhiteSpace(simple)) publisher = simple.Trim();
                     }
                     catch { }
-                    summary = AppLang.T("유효한 디지털 서명 확인됨 (", "Valid digital signature (") + publisher + ")";
+                    summaryEn = "Valid digital signature (" + publisher + ")";
+                    summary = AppLang.IsEn ? summaryEn : "유효한 디지털 서명 확인됨 (" + publisher + ")";
                 }
                 else if (status == CERT_E_REVOKED || status == TRUST_E_EXPLICIT_DISTRUST)
                 {
-                    summary = AppLang.T("위험: 폐기되었거나 차단된 인증서로 서명됨 (실행하지 마세요)", "DANGER: signed with a revoked or blocked certificate (do not run)");
+                    summaryEn = "DANGER: signed with a revoked or blocked certificate (do not run)";
+                    summary = AppLang.IsEn ? summaryEn : "위험: 폐기되었거나 차단된 인증서로 서명됨 (실행하지 마세요)";
                 }
                 else if (status == TRUST_E_BAD_DIGEST)
                 {
-                    summary = AppLang.T("위험: 서명 후 파일이 변경됨 (실행하지 마세요)", "DANGER: the file was changed after signing (do not run)");
+                    summaryEn = "DANGER: the file was changed after signing (do not run)";
+                    summary = AppLang.IsEn ? summaryEn : "위험: 서명 후 파일이 변경됨 (실행하지 마세요)";
                 }
                 else if (status == CERT_E_REVOCATION_FAILURE || status == CRYPT_E_REVOCATION_OFFLINE || status == CRYPT_E_NO_REVOCATION_CHECK)
                 {
-                    summary = AppLang.T("서명은 있으나 인증서 폐기 여부를 확인하지 못함 (인터넷 연결 확인 필요)", "Signed, but certificate revocation could not be checked (check your internet connection)");
+                    summaryEn = "Signed, but certificate revocation could not be checked (check your internet connection)";
+                    summary = AppLang.IsEn ? summaryEn : "서명은 있으나 인증서 폐기 여부를 확인하지 못함 (인터넷 연결 확인 필요)";
                 }
             }
             catch
             {
                 isSignedAndValid = false;
-                summary = AppLang.T("서명 확인 중 오류 (미서명으로 간주)", "Signature check failed (treated as unsigned)");
+                summaryEn = "Signature check failed (treated as unsigned)";
+                summary = AppLang.IsEn ? summaryEn : "서명 확인 중 오류 (미서명으로 간주)";
             }
             finally
             {
@@ -1391,6 +1401,9 @@ namespace BootBox
         private Button _btnToggleLog;
         private Border _logContainer;
         private TextBox _txtLog;
+        private TextBlock _lblLogLive;
+        private readonly object _logFileLock = new object(); // 표준 출력과 오류 출력이 동시에 기록한다
+        private readonly Queue<string> _recentOutput = new Queue<string>(); // 실패했을 때 보여 줄 마지막 출력
 
         private const string MainWindowXaml = @"
 <Window xmlns='http://schemas.microsoft.com/winfx/2006/xaml/presentation'
@@ -1972,7 +1985,6 @@ namespace BootBox
           <Button x:Name='BtnFilterWinget' Style='{StaticResource FilterChipBtn}' Content='✓ winget 지원 (0)'/>
           <Button x:Name='BtnFilterManual' Style='{StaticResource FilterChipBtn}' Content='⚠ winget 미지원 · 수동/웹 (0)'/>
           <Button x:Name='BtnFilterPkgExt' Style='{StaticResource FilterChipBtn}' Content='패키지 · 확장 자동 (0)'/>
-          <Border Width='1' Height='16' Background='#454852' Margin='4,0,11,0' VerticalAlignment='Center'/>
           <Button x:Name='BtnFilterOnlyMissing' Style='{StaticResource FilterChipBtn}' Content='미설치만 보기 (0)' Margin='0'/>
         </WrapPanel>
       </Border>
@@ -2030,7 +2042,10 @@ namespace BootBox
 
       <!-- Row 5: Collapsible Log Drawer (ORCA Right Panel #171717) -->
       <Border x:Name='LogContainer' Grid.Row='5' Visibility='Collapsed' Height='150' Margin='22,4,22,8' Background='#171717' BorderBrush='#3D3D3D' BorderThickness='1' CornerRadius='8' Padding='8'>
-        <TextBox x:Name='TxtLog' Background='Transparent' Foreground='#D4D4D8' BorderThickness='0' FontFamily='Consolas' FontSize='11.5' IsReadOnly='True' TextWrapping='NoWrap' VerticalScrollBarVisibility='Auto' HorizontalScrollBarVisibility='Auto'/>
+        <DockPanel>
+          <TextBlock x:Name='LblLogLive' DockPanel.Dock='Bottom' FontFamily='Consolas' FontSize='11.5' Foreground='#8FB8FF' Margin='2,3,0,0' TextTrimming='CharacterEllipsis' Visibility='Collapsed'/>
+          <TextBox x:Name='TxtLog' Background='Transparent' Foreground='#D4D4D8' BorderThickness='0' FontFamily='Consolas' FontSize='11.5' IsReadOnly='True' TextWrapping='NoWrap' VerticalScrollBarVisibility='Auto' HorizontalScrollBarVisibility='Auto'/>
+        </DockPanel>
       </Border>
 
       <!-- Row 6: Sleek Action Footer (ORCA #2A2A2A) -->
@@ -2244,6 +2259,7 @@ namespace BootBox
             _btnToggleLog = (Button)Window.FindName("BtnToggleLog");
             _logContainer = (Border)Window.FindName("LogContainer");
             _txtLog = (TextBox)Window.FindName("TxtLog");
+            _lblLogLive = (TextBlock)Window.FindName("LblLogLive");
 
             _navList.ItemsSource = _categories;
             _cardList.ItemsSource = _visibleCards;
@@ -2350,10 +2366,7 @@ namespace BootBox
 
             Window.Loaded += delegate
             {
-                AppendLog(AppLang.T(
-                    "BootBox가 프로그램 목록 " + _allCards.Count + "개를 불러왔습니다.",
-                    "BootBox loaded " + _allCards.Count + " catalog items."
-                ));
+                AppendLog("BootBox loaded " + _allCards.Count + " catalog items.");
                 ScanInstalledStatus();
                 CheckPendingResumeSession();
             };
@@ -2444,10 +2457,7 @@ namespace BootBox
             {
                 _cancelRequested = true;
                 _btnCancel.Content = AppLang.T("강제 중단", "Force Stop");
-                AppendLog(AppLang.T(
-                    ">>> 안전 중단 예약됨: 현재 설치 중인 항목이 끝나면 중단하고 남은 항목을 저장합니다. (멈춘 경우 [강제 중단] 클릭)",
-                    ">>> Safe stop scheduled: stopping after current item finishes and saving progress. (Click [Force Stop] if frozen)"
-                ));
+                AppendLog(">>> Safe stop scheduled: stopping after current item finishes and saving progress. (Click [Force Stop] if frozen)");
                 _lblStatus.Text = AppLang.T(
                     "현재 항목 완료 후 안전 중단 대기 중... (멈춘 경우 [강제 중단] 클릭)",
                     "Waiting for current item to finish safely... (Click [Force Stop] if frozen)"
@@ -2471,7 +2481,7 @@ namespace BootBox
                 {
                     _forceKillRequested = true;
                     _btnCancel.IsEnabled = false;
-                    AppendLog(AppLang.T(">>> 사용자 요청으로 현재 하위 프로세스를 강제 종료합니다...", ">>> Force-terminating active child installer process..."));
+                    AppendLog(">>> Force-terminating active child installer process...");
                     _lblStatus.Text = AppLang.T("강제 중단 처리 중...", "Force-stopping active process...");
                     KillActiveChildProcess();
                 }
@@ -2739,7 +2749,6 @@ namespace BootBox
             }
 
             ApplyFilter();
-            UpdateSelectedCount();
         }
 
         public void OpenInstallersFolder()
@@ -2792,10 +2801,7 @@ namespace BootBox
                 ScanInstalledStatus();
                 CheckPendingResumeSession();
                 totalLoaded = _allCards.Count;
-                AppendLog(AppLang.T(
-                    "목록(apps.json) 다시 불러오기 완료: 총 " + totalLoaded + "개 항목",
-                    "Reloaded catalog (apps.json): " + totalLoaded + " items"
-                ));
+                AppendLog("Reloaded catalog (apps.json): " + totalLoaded + " items");
                 return true;
             }
             catch (Exception ex)
@@ -3167,7 +3173,7 @@ namespace BootBox
                 }
             }
 
-            SyncMasterCheckboxState();
+            UpdateSelectedCount();
         }
 
         private void UpdateSelectedCount()
@@ -3211,20 +3217,42 @@ namespace BootBox
             SyncMasterCheckboxState();
         }
 
-        private void AppendLog(string message)
+        private static string LogName(AppItem item)
+        {
+            return string.IsNullOrWhiteSpace(item.NameEn) ? item.Name : item.NameEn;
+        }
+
+        // 마지막 줄 하나에만 진행 상황을 보여 주고, 다음 줄이 오면 덮어쓴다. 빈 문자열이면 숨긴다.
+        private void ShowLive(string text)
+        {
+            Window.Dispatcher.BeginInvoke(new Action(delegate
+            {
+                _lblLogLive.Text = text;
+                _lblLogLive.Visibility = text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            }));
+        }
+
+        private string WriteLogFile(string message)
         {
             string line = string.Format("[{0}] {1}", DateTime.Now.ToString("HH:mm:ss"), message);
             try
             {
                 if (!SecurityValidator.IsReparsePoint(_logsDir) && !SecurityValidator.IsReparsePoint(_currentLogFile))
                 {
-                    File.AppendAllText(_currentLogFile, line + Environment.NewLine, Encoding.UTF8);
+                    lock (_logFileLock) File.AppendAllText(_currentLogFile, line + Environment.NewLine, Encoding.UTF8);
                 }
             }
             catch { }
+            return line;
+        }
 
+        // 로그는 문제를 알릴 때 함께 쓰도록 언어 설정과 관계없이 영어로 남긴다
+        private void AppendLog(string message)
+        {
+            string line = WriteLogFile(message);
             if (Window != null && Window.Dispatcher != null)
             {
+                ShowLive("");
                 Window.Dispatcher.BeginInvoke(new Action(delegate
                 {
                     if (_txtLog != null)
@@ -3348,12 +3376,20 @@ namespace BootBox
 
         private static List<string> GetRegistryDisplayNames()
         {
-            List<string> result = new List<string>();
+            return GetRegistryApps().ConvertAll(delegate(KeyValuePair<string, string> app) { return app.Key; });
+        }
+
+        // 설치된 프로그램의 이름과 설치 폴더(없으면 빈 문자열)
+        private static List<KeyValuePair<string, string>> GetRegistryApps()
+        {
+            List<KeyValuePair<string, string>> result = new List<KeyValuePair<string, string>>();
             RegistryKey[] roots = new RegistryKey[] { Registry.LocalMachine, Registry.CurrentUser };
             string[] subPaths = new string[]
             {
                 "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
-                "Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall"
+                "Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall",
+                // 스토어 형식(MSIX) 앱. 예: Unity Hub 4
+                "Software\\Classes\\Local Settings\\Software\\Microsoft\\Windows\\CurrentVersion\\AppModel\\Repository\\Packages"
             };
 
             foreach (RegistryKey root in roots)
@@ -3376,7 +3412,7 @@ namespace BootBox
                                         if (val != null)
                                         {
                                             string s = val.ToString();
-                                            if (!string.IsNullOrWhiteSpace(s)) result.Add(s);
+                                            if (!string.IsNullOrWhiteSpace(s)) result.Add(new KeyValuePair<string, string>(s, (appKey.GetValue("InstallLocation") ?? appKey.GetValue("PackageRootFolder") ?? "").ToString()));
                                         }
                                     }
                                 }
@@ -3509,19 +3545,24 @@ namespace BootBox
 
         internal static bool PathExistsWithWildcard(string rawPath)
         {
-            if (string.IsNullOrWhiteSpace(rawPath)) return false;
+            return FindPathWithWildcard(rawPath) != null;
+        }
+
+        private static string FindPathWithWildcard(string rawPath)
+        {
+            if (string.IsNullOrWhiteSpace(rawPath)) return null;
             string exp = Environment.ExpandEnvironmentVariables(rawPath);
             if (exp.IndexOf('*') < 0 && exp.IndexOf('?') < 0)
             {
-                return File.Exists(exp) || Directory.Exists(exp);
+                return File.Exists(exp) || Directory.Exists(exp) ? exp : null;
             }
 
             try
             {
                 string root = Path.GetPathRoot(exp);
-                if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) return false;
+                if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) return null;
                 string rest = exp.Substring(root.Length).Trim('\\');
-                if (rest.Length == 0) return true;
+                if (rest.Length == 0) return root;
                 string[] segments = rest.Split(new char[] { '\\' }, StringSplitOptions.RemoveEmptyEntries);
                 List<string> currentDirs = new List<string> { root };
 
@@ -3539,14 +3580,14 @@ namespace BootBox
                         {
                             if (hasWild)
                             {
-                                if (Directory.GetFiles(dir, seg).Length > 0 || Directory.GetDirectories(dir, seg).Length > 0)
-                                    return true;
+                                string[] found = Directory.GetFileSystemEntries(dir, seg);
+                                if (found.Length > 0) return found[0];
                             }
                             else
                             {
                                 string candidate = Path.Combine(dir, seg);
                                 if (File.Exists(candidate) || Directory.Exists(candidate))
-                                    return true;
+                                    return candidate;
                             }
                         }
                         else
@@ -3563,13 +3604,44 @@ namespace BootBox
                             }
                         }
                     }
-                    if (isLast) return false;
-                    if (nextDirs.Count == 0) return false;
+                    if (isLast) return null;
+                    if (nextDirs.Count == 0) return null;
                     currentDirs = nextDirs;
                 }
             }
             catch { }
-            return false;
+            return null;
+        }
+
+        // 설치가 끝난 항목의 폴더. 알아낼 수 없으면 null
+        private static string FindInstallFolder(AppItem item)
+        {
+            if (!string.IsNullOrWhiteSpace(item.VsWorkload)) return QueryVsWhereInstallationPath(item.VsWorkload);
+            if (item.DetectVscodeExtensions != null && item.DetectVscodeExtensions.Length > 0)
+            {
+                return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".vscode\\extensions");
+            }
+            if (item.DetectPipPackages != null && item.DetectPipPackages.Length > 0)
+            {
+                string py = ResolvePythonExe();
+                return py == null ? null : Path.Combine(Path.GetDirectoryName(py), "Lib\\site-packages");
+            }
+
+            string found = null;
+            foreach (string raw in item.DetectPaths ?? new string[0]) found = found ?? FindPathWithWildcard(raw);
+            foreach (string cmd in item.DetectCommands ?? new string[0]) found = found ?? FindCommandInPath(cmd);
+            if (found != null) return File.Exists(found) ? Path.GetDirectoryName(found) : found;
+
+            if (string.IsNullOrWhiteSpace(item.DetectRegistryPattern)) return null;
+            foreach (KeyValuePair<string, string> app in GetRegistryApps())
+            {
+                if (!string.IsNullOrWhiteSpace(app.Value) &&
+                    Regex.IsMatch(app.Key, item.DetectRegistryPattern, RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1)))
+                {
+                    return app.Value.Trim('"', ' ');
+                }
+            }
+            return null;
         }
 
         private static bool IsItemInstalled(
@@ -3682,10 +3754,7 @@ namespace BootBox
             _sidebarMiniBar.Maximum = Math.Max(1, total);
             _sidebarMiniBar.Value = installedCount;
             ApplyFilter();
-            UpdateSelectedCount();
-            AppendLog(AppLang.IsEn
-                ? string.Format("Status scan complete (Installed: {0} / Missing: {1})", installedCount, missing)
-                : string.Format("설치 상태 스캔 완료 (설치됨: {0}개 / 미설치: {1}개)", installedCount, missing));
+            AppendLog(string.Format("Status scan complete (Installed: {0} / Missing: {1})", installedCount, missing));
             return installedCount;
         }
 
@@ -3699,7 +3768,75 @@ namespace BootBox
             string trimmed = line.Trim();
             if (trimmed.Length > 1 && !SpinnerLineRx.IsMatch(trimmed))
             {
-                AppendLog("  " + trimmed);
+                RecordOutput(trimmed);
+                ShowLive("  " + trimmed);
+            }
+        }
+
+        // 도구가 내보낸 원문은 로그 파일에만 남긴다
+        private void RecordOutput(string line)
+        {
+            WriteLogFile("  " + line);
+            lock (_recentOutput)
+            {
+                _recentOutput.Enqueue(line);
+                if (_recentOutput.Count > 5) _recentOutput.Dequeue();
+            }
+        }
+
+        // 창 없는 콘솔에서 실행하며 진행 상황을 한 줄로 보여 준다. 콘솔이 없는 프로그램이면 경과 시간만 표시한다.
+        private int RunWithProgress(string filePath, string arguments, string phase, string name)
+        {
+            if (_dryRun) return RunExternalProcess(filePath, arguments);
+
+            ProcessStartInfo psi = new ProcessStartInfo(filePath, arguments);
+            psi.WorkingDirectory = Environment.SystemDirectory;
+            psi.UseShellExecute = false;
+            psi.EnvironmentVariables["NoDefaultCurrentDirectoryInExePath"] = "1";
+            psi.CreateNoWindow = true;
+
+            using (Process proc = new Process())
+            using (BootBoxShared.HiddenConsole console = new BootBoxShared.HiddenConsole())
+            {
+                proc.StartInfo = psi;
+                lock (_procLock)
+                {
+                    if (_forceKillRequested) return -1;
+                    _activeChildProcess = proc;
+                    proc.Start();
+                }
+
+                try
+                {
+                    BootBoxShared.ProgressSummary summary = new BootBoxShared.ProgressSummary();
+                    summary.Phase = phase;
+                    Stopwatch elapsed = Stopwatch.StartNew();
+                    string shown = null;
+                    bool exited;
+                    do
+                    {
+                        exited = proc.WaitForExit(250); // 끝난 뒤 한 번 더 읽어 마지막 줄을 놓치지 않는다
+                        List<string> finished = new List<string>();
+                        string current = console.Read(proc.Id, finished);
+                        string before = summary.Phase;
+                        foreach (string line in finished)
+                        {
+                            if (summary.Finish(line) && line.Length > 1 && !SpinnerLineRx.IsMatch(line)) RecordOutput(line);
+                        }
+                        if (current != null) summary.Update(current);
+                        if (summary.Phase != before) elapsed.Restart();
+
+                        string live = string.Format("  {0} {1}{2}  [{3:00}:{4:00}]", summary.Phase, name,
+                            summary.Progress.Length > 0 ? ": " + summary.Progress : "...", (int)elapsed.Elapsed.TotalMinutes, elapsed.Elapsed.Seconds);
+                        if (live != shown) ShowLive(live);
+                        shown = live;
+                    } while (!exited);
+                    return _forceKillRequested ? -1 : proc.ExitCode;
+                }
+                finally
+                {
+                    lock (_procLock) _activeChildProcess = null;
+                }
             }
         }
 
@@ -3745,7 +3882,7 @@ namespace BootBox
         {
             if (_dryRun)
             {
-                AppendLog(string.Format(AppLang.T("[DryRun] 실행 시뮬레이션: \"{0}\" {1}", "[DryRun] Simulated run: \"{0}\" {1}"), filePath, arguments));
+                AppendLog(string.Format("[DryRun] Simulated run: \"{0}\" {1}", filePath, arguments));
                 Thread.Sleep(120);
                 return 0;
             }
@@ -3811,13 +3948,13 @@ namespace BootBox
             if (!SecurityValidator.IsSafePackageId(packageId) ||
                 (!string.IsNullOrWhiteSpace(version) && !SecurityValidator.IsSafePackageId(version)))
             {
-                AppendLog(AppLang.T("보안 차단: 허용되지 않는 winget 패키지 ID 형식입니다: ", "Blocked: invalid winget package ID format: ") + packageId);
-                return new StepResult(false, AppLang.T("보안 차단", "Blocked"));
+                AppendLog("Blocked: invalid winget package ID format: " + packageId);
+                return new StepResult(false, "보안 차단", "Blocked");
             }
             if (!SecurityValidator.IsSafeOverrideArgs(overrideArgs))
             {
-                AppendLog(AppLang.T("보안 차단: 허용되지 않는 override 인자 형식입니다.", "Blocked: invalid override argument format."));
-                return new StepResult(false, AppLang.T("보안 차단", "Blocked"));
+                AppendLog("Blocked: invalid override argument format.");
+                return new StepResult(false, "보안 차단", "Blocked");
             }
 
             StringBuilder sb = new StringBuilder();
@@ -3835,21 +3972,21 @@ namespace BootBox
                 sb.Append(" --silent");
             }
 
-            AppendLog(AppLang.T("winget 설치 실행: ", "Running winget install: ") + packageId);
-            int code = RunExternalProcess(wingetExe, sb.ToString());
-            if (code == 0) return new StepResult(true, AppLang.T("설치 완료", "Installed"));
+            AppendLog("Running winget install: " + packageId);
+            int code = RunWithProgress(wingetExe, sb.ToString(), "Preparing", packageId);
+            if (code == 0) return new StepResult(true, "설치 완료", "Installed");
             if (code == 3010 || code == 1641)
             {
-                AppendLog(AppLang.T("  -> 설치가 완료되었으며 시스템 재부팅이 권장됩니다 (", "  -> Installed; a system restart is recommended (") + packageId + ").");
-                return new StepResult(true, AppLang.T("완료(재부팅 권장)", "Done (Reboot Rec.)"));
+                AppendLog("  -> Installed; a system restart is recommended (" + packageId + ").");
+                return new StepResult(true, "완료(재부팅 권장)", "Done (Reboot Rec.)");
             }
             if (code == -1978335189 || code == -1978335135)
             {
-                AppendLog(AppLang.T("  -> 이미 최신 버전이 설치되어 있습니다 (", "  -> The latest version is already installed (") + packageId + ").");
-                return new StepResult(true, AppLang.T("이미 설치됨", "Already Installed"));
+                AppendLog("  -> The latest version is already installed (" + packageId + ").");
+                return new StepResult(true, "이미 설치됨", "Already Installed");
             }
-            AppendLog(string.Format(AppLang.T("  -> winget 종료 코드: {0} ({1})", "  -> winget exit code: {0} ({1})"), code, packageId));
-            return new StepResult(false, string.Format(AppLang.T("실패({0})", "Failed({0})"), code));
+            AppendLog(string.Format("  -> winget exit code: {0} ({1})", code, packageId));
+            return new StepResult(false, string.Format("실패({0})", code), string.Format("Failed({0})", code));
         }
 
         private StepResult InstallSingleItem(AppItem item, string wingetExe)
@@ -3863,8 +4000,8 @@ namespace BootBox
                 {
                     if (!SecurityValidator.IsSafePackageId(item.VsWorkload))
                     {
-                        AppendLog(AppLang.T("보안 차단: 허용되지 않는 Visual Studio 워크로드 ID입니다: ", "Blocked: invalid Visual Studio workload ID: ") + item.VsWorkload);
-                        return new StepResult(false, AppLang.T("보안 차단", "Blocked"));
+                        AppendLog("Blocked: invalid Visual Studio workload ID: " + item.VsWorkload);
+                        return new StepResult(false, "보안 차단", "Blocked");
                     }
 
                     if (!_dryRun)
@@ -3872,11 +4009,8 @@ namespace BootBox
                         string withWorkload = QueryVsWhereInstallationPath(item.VsWorkload);
                         if (!string.IsNullOrWhiteSpace(withWorkload))
                         {
-                            AppendLog(AppLang.T(
-                                "  -> 해당 Visual Studio 워크로드가 이미 설치되어 있습니다: ",
-                                "  -> Visual Studio workload is already installed: "
-                            ) + item.VsWorkload);
-                            return new StepResult(true, AppLang.T("이미 설치됨", "Already Installed"));
+                            AppendLog("  -> Visual Studio workload is already installed: " + item.VsWorkload);
+                            return new StepResult(true, "이미 설치됨", "Already Installed");
                         }
 
                         string existingVsPath = QueryVsWhereInstallationPath(null);
@@ -3886,67 +4020,61 @@ namespace BootBox
                             !SecurityValidator.IsReparsePoint(existingVsPath) &&
                             vsSetup != null)
                         {
-                            AppendLog(AppLang.T(
-                                "기존 Visual Studio 설치가 감지되어 워크로드를 추가 설치(modify)합니다: ",
-                                "Existing Visual Studio detected; modifying installation to add workload: "
-                            ) + item.VsWorkload);
-                            AppendLog(AppLang.T(
-                                "안내: Visual Studio Installer 진행 창이 표시될 수 있습니다.",
-                                "Note: Visual Studio Installer progress window may appear."
-                            ));
+                            AppendLog("Existing Visual Studio detected; modifying installation to add workload: " + item.VsWorkload);
+                            AppendLog("Note: Visual Studio Installer progress window may appear.");
                             string modArgs = string.Format(
                                 "modify --installPath \"{0}\" --add {1} --includeRecommended --passive --norestart --wait",
                                 existingVsPath.TrimEnd('\\'),
                                 item.VsWorkload
                             );
-                            int modCode = RunExternalProcess(vsSetup, modArgs);
+                            int modCode = RunWithProgress(vsSetup, modArgs, "Installing", item.VsWorkload);
                             if (_forceKillRequested)
                             {
-                                return new StepResult(false, AppLang.T("강제 중단됨", "Force Stopped"));
+                                return new StepResult(false, "강제 중단됨", "Force Stopped");
                             }
                             if (modCode == 0)
                             {
-                                return new StepResult(true, AppLang.T("설치 완료", "Installed"));
+                                return new StepResult(true, "설치 완료", "Installed");
                             }
                             if (modCode == 3010 || modCode == 1641)
                             {
-                                return new StepResult(true, AppLang.T("완료(재부팅 권장)", "Done (Reboot Rec.)"));
+                                return new StepResult(true, "완료(재부팅 권장)", "Done (Reboot Rec.)");
                             }
-                            AppendLog(string.Format(AppLang.T("  -> Visual Studio modify 종료 코드: {0} ({1})", "  -> Visual Studio modify exit code: {0} ({1})"), modCode, item.VsWorkload));
-                            return new StepResult(false, string.Format(AppLang.T("실패({0})", "Failed({0})"), modCode));
+                            AppendLog(string.Format("  -> Visual Studio modify exit code: {0} ({1})", modCode, item.VsWorkload));
+                            return new StepResult(false, string.Format("실패({0})", modCode), string.Format("Failed({0})", modCode));
                         }
                     }
                 }
 
                 if (wingetExe == null && !_dryRun)
                 {
-                    AppendLog(AppLang.T("오류: winget.exe를 찾을 수 없습니다.", "Error: winget.exe was not found."));
-                    return new StepResult(false, AppLang.T("winget 없음", "No winget"));
+                    AppendLog("Error: winget.exe was not found.");
+                    return new StepResult(false, "winget 없음", "No winget");
                 }
                 if (!string.IsNullOrWhiteSpace(item.OverrideArgs))
                 {
-                    AppendLog(AppLang.T("안내: 별도 인스톨러 진행 창이 표시될 수 있습니다.", "Note: a separate installer window may appear."));
+                    AppendLog("Note: a separate installer window may appear.");
                 }
 
                 bool allOk = true;
-                string lastStatus = AppLang.T("설치 완료", "Installed");
+                StepResult last = new StepResult(true, "설치 완료", "Installed");
                 if (item.WingetIds != null)
                 {
                     foreach (string pkgId in item.WingetIds)
                     {
                         if (_forceKillRequested)
                         {
-                            return new StepResult(false, AppLang.T("강제 중단됨", "Force Stopped"));
+                            return new StepResult(false, "강제 중단됨", "Force Stopped");
                         }
                         StepResult res = RunWingetPackage(wingetExe, pkgId, item.WingetVersion, item.OverrideArgs);
-                        lastStatus = res.StatusText;
+                        last = res;
                         if (!res.Success) allOk = false;
                     }
                 }
 
                 if (_forceKillRequested)
                 {
-                    return new StepResult(false, AppLang.T("강제 중단됨", "Force Stopped"));
+                    return new StepResult(false, "강제 중단됨", "Force Stopped");
                 }
 
                 if (!allOk)
@@ -3955,16 +4083,16 @@ namespace BootBox
                     {
                         if (!SecurityValidator.IsSafePackageId(item.FallbackNpmPackage))
                         {
-                            AppendLog(AppLang.T("보안 차단: 허용되지 않는 npm 패키지명 형식입니다: ", "Blocked: invalid npm package name: ") + item.FallbackNpmPackage);
+                            AppendLog("Blocked: invalid npm package name: " + item.FallbackNpmPackage);
                         }
                         else
                         {
                             string npm = ResolveNpmCmd();
                             if (npm != null)
                             {
-                                AppendLog(AppLang.T("npm 글로벌 패키지로 대체 설치 시도: ", "Trying a global npm package instead: ") + item.FallbackNpmPackage);
+                                AppendLog("Trying a global npm package instead: " + item.FallbackNpmPackage);
                                 int nc = RunAsStandardUser(CmdExe, string.Format("/d /c \"\"{0}\" install -g {1}\"", npm, item.FallbackNpmPackage));
-                                if (nc == 0) { allOk = true; lastStatus = AppLang.T("설치 완료", "Installed"); }
+                                if (nc == 0) { allOk = true; last = new StepResult(true, "설치 완료", "Installed"); }
                             }
                         }
                     }
@@ -3979,11 +4107,11 @@ namespace BootBox
                         string scriptsDir = Path.Combine(pyDir, "Scripts");
                         if (AddUserPathEntry(pyDir))
                         {
-                            AppendLog(AppLang.T("Python 실행 경로 PATH 등록 완료: ", "Added Python to PATH: ") + pyDir);
+                            AppendLog("Added Python to PATH: " + pyDir);
                         }
                         if (Directory.Exists(scriptsDir) && AddUserPathEntry(scriptsDir))
                         {
-                            AppendLog(AppLang.T("Python Scripts 경로 PATH 등록 완료: ", "Added Python Scripts to PATH: ") + scriptsDir);
+                            AppendLog("Added Python Scripts to PATH: " + scriptsDir);
                         }
                     }
                 }
@@ -3993,7 +4121,7 @@ namespace BootBox
                     string gitExe = FindCommandInPath("git.exe");
                     if (gitExe != null)
                     {
-                        AppendLog(AppLang.T("Git LFS 글로벌 훅 활성화(git lfs install) 실행 중...", "Activating global Git LFS hooks (git lfs install)..."));
+                        AppendLog("Activating global Git LFS hooks (git lfs install)...");
                         RunAsStandardUser(gitExe, "lfs install");
                     }
                 }
@@ -4004,13 +4132,13 @@ namespace BootBox
                     {
                         if (AddUserPathEntry(dir))
                         {
-                            AppendLog(AppLang.T("사용자 PATH 등록 완료: ", "Added to user PATH: ") + Environment.ExpandEnvironmentVariables(dir));
+                            AppendLog("Added to user PATH: " + Environment.ExpandEnvironmentVariables(dir));
                         }
                     }
                 }
 
                 UpdateSessionPath();
-                return new StepResult(allOk, lastStatus);
+                return new StepResult(allOk, last.StatusKo, last.StatusText);
             }
 
             if (type == "msys2-toolchain")
@@ -4019,15 +4147,15 @@ namespace BootBox
                 bool freshMsysInstall = !File.Exists(msysBash);
                 if (freshMsysInstall)
                 {
-                    if (wingetExe == null && !_dryRun) return new StepResult(false, AppLang.T("winget 없음", "No winget"));
+                    if (wingetExe == null && !_dryRun) return new StepResult(false, "winget 없음", "No winget");
                     StepResult r = RunWingetPackage(wingetExe, "MSYS2.MSYS2", null, null);
                     if (!r.Success && !File.Exists(msysBash)) return r;
-                    AppendLog(AppLang.T("MSYS2 최초 환경 초기화 워밍업 실행 중...", "Running first-time MSYS2 initialization..."));
+                    AppendLog("Running first-time MSYS2 initialization...");
                     RunAsStandardUser(msysBash, "-lc \"exit\"");
                 }
                 else
                 {
-                    AppendLog(AppLang.T("MSYS2 기본 환경이 이미 설치되어 있습니다 (C:\\msys64).", "MSYS2 is already installed (C:\\msys64)."));
+                    AppendLog("MSYS2 is already installed (C:\\msys64).");
                 }
 
                 List<string> validPacman = new List<string>();
@@ -4037,21 +4165,21 @@ namespace BootBox
                     {
                         if (!SecurityValidator.IsSafePackageId(p))
                         {
-                            AppendLog(AppLang.T("보안 차단: 허용되지 않는 pacman 패키지명입니다: ", "Blocked: invalid pacman package name: ") + p);
-                            return new StepResult(false, AppLang.T("보안 차단", "Blocked"));
+                            AppendLog("Blocked: invalid pacman package name: " + p);
+                            return new StepResult(false, "보안 차단", "Blocked");
                         }
                         validPacman.Add(p);
                     }
                 }
                 if (_forceKillRequested)
                 {
-                    return new StepResult(false, AppLang.T("강제 중단됨", "Force Stopped"));
+                    return new StepResult(false, "강제 중단됨", "Force Stopped");
                 }
 
                 string pkgs = string.Join(" ", validPacman.ToArray());
-                AppendLog(AppLang.T("MSYS2 pacman으로 C/C++ 툴체인 설치 중: ", "Installing the C/C++ toolchain with MSYS2 pacman: ") + pkgs);
+                AppendLog("Installing the C/C++ toolchain with MSYS2 pacman: " + pkgs);
                 int pc = RunAsStandardUser(msysBash, "-lc \"pacman -Sy --noconfirm --needed " + pkgs + "\"");
-                if (pc != 0) return new StepResult(false, string.Format(AppLang.T("pacman 오류({0})", "pacman error({0})"), pc));
+                if (pc != 0) return new StepResult(false, string.Format("pacman 오류({0})", pc), string.Format("pacman error({0})", pc));
 
                 if (item.PostPathAdd != null && !_dryRun)
                 {
@@ -4059,11 +4187,11 @@ namespace BootBox
                     {
                         if (AddUserPathEntry(dir))
                         {
-                            AppendLog(AppLang.T("사용자 PATH 등록 완료: ", "Added to user PATH: ") + Environment.ExpandEnvironmentVariables(dir));
+                            AppendLog("Added to user PATH: " + Environment.ExpandEnvironmentVariables(dir));
                         }
                     }
                 }
-                return new StepResult(true, AppLang.T("설치 완료", "Installed"));
+                return new StepResult(true, "설치 완료", "Installed");
             }
 
             if (type == "pip")
@@ -4071,8 +4199,8 @@ namespace BootBox
                 string py = ResolvePythonExe();
                 if (py == null && !_dryRun)
                 {
-                    AppendLog(AppLang.T("오류: Python이 설치되어 있지 않습니다. 'Python 3.12' 항목을 함께 체크해 주세요.", "Error: Python is not installed. Also select 'Python 3.12'."));
-                    return new StepResult(false, AppLang.T("Python 필요", "Python required"));
+                    AppendLog("Error: Python is not installed. Also select 'Python 3.12'.");
+                    return new StepResult(false, "Python 필요", "Python required");
                 }
 
                 List<string> validPip = new List<string>();
@@ -4082,16 +4210,16 @@ namespace BootBox
                     {
                         if (!SecurityValidator.IsSafePackageId(p))
                         {
-                            AppendLog(AppLang.T("보안 차단: 허용되지 않는 pip 패키지명입니다: ", "Blocked: invalid pip package name: ") + p);
-                            return new StepResult(false, AppLang.T("보안 차단", "Blocked"));
+                            AppendLog("Blocked: invalid pip package name: " + p);
+                            return new StepResult(false, "보안 차단", "Blocked");
                         }
                         validPip.Add(p);
                     }
                 }
                 string pkgs = string.Join(" ", validPip.ToArray());
-                AppendLog(AppLang.T("pip 패키지 설치 중: ", "Installing pip packages: ") + pkgs);
+                AppendLog("Installing pip packages: " + pkgs);
                 int code = RunAsStandardUser(py ?? "python.exe", "-m pip install --upgrade pip " + pkgs);
-                return code == 0 ? new StepResult(true, AppLang.T("설치 완료", "Installed")) : new StepResult(false, string.Format(AppLang.T("실패({0})", "Failed({0})"), code));
+                return code == 0 ? new StepResult(true, "설치 완료", "Installed") : new StepResult(false, string.Format("실패({0})", code), string.Format("Failed({0})", code));
             }
 
             if (type == "vscode-ext")
@@ -4099,8 +4227,8 @@ namespace BootBox
                 string codeCmd = ResolveCodeCmd();
                 if (codeCmd == null && !_dryRun)
                 {
-                    AppendLog(AppLang.T("오류: VS Code가 설치되어 있지 않습니다. 'Visual Studio Code' 항목을 함께 체크해 주세요.", "Error: VS Code is not installed. Also select 'Visual Studio Code'."));
-                    return new StepResult(false, AppLang.T("VS Code 필요", "VS Code required"));
+                    AppendLog("Error: VS Code is not installed. Also select 'Visual Studio Code'.");
+                    return new StepResult(false, "VS Code 필요", "VS Code required");
                 }
 
                 int failed = 0;
@@ -4110,22 +4238,22 @@ namespace BootBox
                     {
                         if (_forceKillRequested)
                         {
-                            return new StepResult(false, AppLang.T("강제 중단됨", "Force Stopped"));
+                            return new StepResult(false, "강제 중단됨", "Force Stopped");
                         }
                         if (!SecurityValidator.IsSafePackageId(ext))
                         {
-                            AppendLog(AppLang.T("보안 차단: 허용되지 않는 VS Code 확장 ID입니다: ", "Blocked: invalid VS Code extension ID: ") + ext);
+                            AppendLog("Blocked: invalid VS Code extension ID: " + ext);
                             failed++;
                             continue;
                         }
-                        AppendLog(AppLang.T("VS Code 확장 설치 중: ", "Installing VS Code extension: ") + ext);
+                        AppendLog("Installing VS Code extension: " + ext);
                         int ec = RunAsStandardUser(CmdExe, string.Format("/d /c \"\"{0}\" --install-extension {1} --force\"", codeCmd ?? "code.cmd", ext));
                         if (ec != 0) failed++;
                     }
                 }
                 return failed == 0
-                    ? new StepResult(true, AppLang.T("설치 완료", "Installed"))
-                    : new StepResult(false, string.Format(AppLang.T("일부 실패({0})", "Partly failed({0})"), failed));
+                    ? new StepResult(true, "설치 완료", "Installed")
+                    : new StepResult(false, string.Format("일부 실패({0})", failed), string.Format("Partly failed({0})", failed));
             }
 
             if (type == "local-or-url")
@@ -4133,14 +4261,14 @@ namespace BootBox
                 string pattern = string.IsNullOrWhiteSpace(item.FilePattern) ? "*" : item.FilePattern;
                 if (!SecurityValidator.IsSafeFilePattern(pattern))
                 {
-                    AppendLog(AppLang.T("보안 차단: 허용되지 않는 filePattern 형식입니다: ", "Blocked: invalid filePattern format: ") + pattern);
-                    return new StepResult(false, AppLang.T("보안 차단", "Blocked"));
+                    AppendLog("Blocked: invalid filePattern format: " + pattern);
+                    return new StepResult(false, "보안 차단", "Blocked");
                 }
 
                 if (Directory.Exists(_installersDir) && SecurityValidator.IsReparsePoint(_installersDir))
                 {
-                    AppendLog(AppLang.T("보안 차단: installers 폴더가 심볼릭 링크/정션(ReparsePoint)입니다.", "Blocked: the installers folder is a symbolic link or junction (ReparsePoint)."));
-                    return new StepResult(false, AppLang.T("보안 차단", "Blocked"));
+                    AppendLog("Blocked: the installers folder is a symbolic link or junction (ReparsePoint).");
+                    return new StepResult(false, "보안 차단", "Blocked");
                 }
 
                 string[] files = Directory.Exists(_installersDir)
@@ -4155,21 +4283,21 @@ namespace BootBox
                     if (!target.StartsWith(installersRoot, StringComparison.OrdinalIgnoreCase) ||
                         SecurityValidator.IsReparsePoint(target))
                     {
-                        AppendLog(AppLang.T("보안 차단: installers 폴더 외부 파일 또는 심볼릭 링크 실행이 차단되었습니다.", "Blocked: files outside the installers folder and symbolic links cannot be run."));
-                        return new StepResult(false, AppLang.T("보안 차단", "Blocked"));
+                        AppendLog("Blocked: files outside the installers folder and symbolic links cannot be run.");
+                        return new StepResult(false, "보안 차단", "Blocked");
                     }
 
                     string ext = Path.GetExtension(target).ToLowerInvariant();
-                    AppendLog(AppLang.T("로컬 설치 파일 발견: ", "Found local installer: ") + Path.GetFileName(target));
+                    AppendLog("Found local installer: " + Path.GetFileName(target));
                     if (!_dryRun)
                     {
                         if (ext == ".exe" || ext == ".msi")
                         {
                             bool signedOk;
-                            string signerInfo;
-                            AuthenticodeVerifier.InspectFile(target, out signedOk, out signerInfo);
+                            string signerInfo, signerInfoEn;
+                            AuthenticodeVerifier.InspectFile(target, out signedOk, out signerInfo, out signerInfoEn);
                             string sha256Hex = SecurityValidator.ComputeFileSha256Hex(target);
-                            AppendLog(AppLang.T("  -> 서명 검증: ", "  -> Signature: ") + signerInfo);
+                            AppendLog("  -> Signature: " + signerInfoEn);
                             AppendLog("  -> SHA-256: " + sha256Hex);
 
                             MessageBoxResult confirm = MessageBoxResult.No;
@@ -4214,8 +4342,8 @@ namespace BootBox
 
                             if (confirm != MessageBoxResult.Yes)
                             {
-                                AppendLog(AppLang.T("사용자가 로컬 설치 파일 실행을 취소했습니다: ", "You canceled running the local installer: ") + Path.GetFileName(target));
-                                return new StepResult(false, AppLang.T("실행 취소됨", "Canceled"));
+                                AppendLog("You canceled running the local installer: " + Path.GetFileName(target));
+                                return new StepResult(false, "실행 취소됨", "Canceled");
                             }
 
                             try
@@ -4230,11 +4358,11 @@ namespace BootBox
                             {
                                 if (AppLang.IsUacCancelled(ex))
                                 {
-                                    AppendLog(AppLang.T("UAC 승인이 취소되어 로컬 설치 파일 실행을 중단했습니다: ", "UAC approval was canceled; the local installer was not run: ") + Path.GetFileName(target));
-                                    return new StepResult(false, AppLang.T("실행 취소됨", "Canceled"));
+                                    AppendLog("UAC approval was canceled; the local installer was not run: " + Path.GetFileName(target));
+                                    return new StepResult(false, "실행 취소됨", "Canceled");
                                 }
-                                AppendLog(AppLang.T("로컬 설치 파일 실행 오류: ", "Failed to run local installer: ") + AppLang.DescribeError(ex));
-                                return new StepResult(false, AppLang.T("실행 오류", "Launch Error"));
+                                AppendLog("Failed to run local installer: " + AppLang.DescribeError(ex, true));
+                                return new StepResult(false, "실행 오류", "Launch Error");
                             }
                         }
                         else
@@ -4245,26 +4373,26 @@ namespace BootBox
                             Process.Start(selPsi);
                         }
                     }
-                    return new StepResult(true, AppLang.T("실행됨", "Launched")) { NeedsManualSetup = true };
+                    return new StepResult(true, "실행됨", "Launched") { NeedsManualSetup = true };
                 }
                 else
                 {
                     string safeUrl;
                     if (!SecurityValidator.IsSafeHttpsUrl(item.Url, out safeUrl))
                     {
-                        AppendLog(AppLang.T("보안 차단: HTTPS 공식 웹 주소만 열 수 있습니다: ", "Blocked: only official HTTPS addresses can be opened: ") + (item.Url ?? ""));
-                        return new StepResult(false, AppLang.T("보안 차단", "Blocked"));
+                        AppendLog("Blocked: only official HTTPS addresses can be opened: " + (item.Url ?? ""));
+                        return new StepResult(false, "보안 차단", "Blocked");
                     }
-                    AppendLog(AppLang.T("공식 다운로드 페이지(HTTPS)를 엽니다: ", "Opening the official download page (HTTPS): ") + safeUrl);
+                    AppendLog("Opening the official download page (HTTPS): " + safeUrl);
                     if (!_dryRun)
                     {
                         BootBoxShared.StandardUserProcess.OpenUri(safeUrl, Program.IsAdministrator());
                     }
-                    return new StepResult(true, AppLang.T("페이지 열림", "Page opened")) { NeedsManualSetup = true };
+                    return new StepResult(true, "페이지 열림", "Page opened") { NeedsManualSetup = true };
                 }
             }
 
-            return new StepResult(false, AppLang.T("알 수 없는 유형", "Unknown type"));
+            return new StepResult(false, "알 수 없는 유형", "Unknown type");
         }
 
         private void OnStartInstallClick(object sender, RoutedEventArgs e)
@@ -4313,7 +4441,7 @@ namespace BootBox
                 );
                 if (again != MessageBoxResult.Yes)
                 {
-                    AppendLog(AppLang.T("이미 설치되어 건너뜀: ", "Skipped, already installed: ") + card.Name);
+                    AppendLog("Skipped, already installed: " + LogName(card.Item));
                     targets.RemoveAt(i);
                 }
             }
@@ -4360,7 +4488,7 @@ namespace BootBox
                 catch (Exception ex)
                 {
                     if (_closingConfirmed) return;
-                    AppendLog(AppLang.T("설치 작업 오류: ", "Installation error: ") + ex);
+                    AppendLog("Installation error: " + ex);
                     Window.Dispatcher.BeginInvoke(new Action(delegate
                     {
                         _isInstalling = false;
@@ -4412,9 +4540,7 @@ namespace BootBox
             try
             {
                 AppendLog("============================================================");
-                AppendLog(AppLang.IsEn
-                    ? string.Format("BootBox automated installation started ({0} items)", targets.Count)
-                    : string.Format("BootBox 자동 설치 시작 (총 {0}개 항목)", targets.Count));
+                AppendLog(string.Format("BootBox automated installation started ({0} items)", targets.Count));
                 AppendLog("============================================================");
 
                 if (wingetExe != null && !_dryRun && !_cancelRequested && !_forceKillRequested)
@@ -4426,14 +4552,14 @@ namespace BootBox
                             "Updating winget package repository index..."
                         );
                     }));
-                    AppendLog(AppLang.T("winget source update 실행 중...", "Running winget source update..."));
+                    AppendLog("Running winget source update...");
                     try
                     {
-                        RunExternalProcess(wingetExe, "source update --disable-interactivity");
+                        RunWithProgress(wingetExe, "source update --disable-interactivity", "Updating", "winget sources");
                     }
                     catch (Exception ex)
                     {
-                        AppendLog(AppLang.T("winget 목록 갱신 실패 (계속 진행): ", "winget source update failed (continuing): ") + AppLang.DescribeError(ex));
+                        AppendLog("winget source update failed (continuing): " + AppLang.DescribeError(ex, true));
                     }
                 }
 
@@ -4448,16 +4574,15 @@ namespace BootBox
                     if (_cancelRequested || _forceKillRequested)
                     {
                         stoppedEarly = true;
-                        AppendLog(AppLang.T(
-                            "사용자 요청으로 나머지 설치가 중단되었습니다. 미완료 항목은 자동 저장되었습니다.",
-                            "Installation stopped by user request. Unfinished items were auto-saved."
-                        ));
+                        AppendLog("Installation stopped by user request. Unfinished items were auto-saved.");
                         break;
                     }
 
                     int stepIdx = i + 1;
                     AppCardModel card = targets[i];
                     string itemName = card.Name;
+                    string logName = LogName(card.Item);
+                    lock (_recentOutput) _recentOutput.Clear();
 
                     Window.Dispatcher.Invoke(new Action(delegate
                     {
@@ -4468,7 +4593,7 @@ namespace BootBox
                     }));
 
                     AppendLog("------------------------------------------------------------");
-                    AppendLog(string.Format("[{0}/{1}] {2}", stepIdx, targets.Count, itemName));
+                    AppendLog(string.Format("[{0}/{1}] {2}", stepIdx, targets.Count, logName));
 
                     StepResult result;
                     try
@@ -4478,14 +4603,14 @@ namespace BootBox
                     catch (Exception ex)
                     {
                         // 한 항목의 오류로 앱 전체가 종료되지 않도록 실패로 기록하고 다음 항목을 계속한다
-                        AppendLog(AppLang.T("설치 오류: ", "Install error: ") + AppLang.DescribeError(ex) + " [" + ex.GetType().Name + "]");
-                        result = new StepResult(false, AppLang.T("오류", "Error"));
+                        AppendLog("Install error: " + AppLang.DescribeError(ex, true) + " [" + ex.GetType().Name + "]");
+                        result = new StepResult(false, "오류", "Error");
                     }
 
                     if (_forceKillRequested)
                     {
                         stoppedEarly = true;
-                        AppendLog(string.Format("[{0}/{1}] STOPPED: {2}", stepIdx, targets.Count, itemName));
+                        AppendLog(string.Format("[{0}/{1}] STOPPED: {2}", stepIdx, targets.Count, logName));
                         if (!_dryRun)
                         {
                             SaveSessionCheckpointToPath(_sessionStatePath, sessionStartedAt, true, remainingIds);
@@ -4507,7 +4632,7 @@ namespace BootBox
                     if (needsManual)
                     {
                         manualNames.Add(itemName);
-                        AppendLog(string.Format("[{0}/{1}] MANUAL: {2} ({3})", stepIdx, targets.Count, itemName, result.StatusText));
+                        AppendLog(string.Format("[{0}/{1}] MANUAL: {2} ({3})", stepIdx, targets.Count, logName, result.StatusText));
                     }
                     else if (result.Success)
                     {
@@ -4519,13 +4644,19 @@ namespace BootBox
                                 return string.Equals(id, card.Item.Id, StringComparison.OrdinalIgnoreCase);
                             });
                         }
-                        AppendLog(string.Format("[{0}/{1}] OK: {2} ({3})", stepIdx, targets.Count, itemName, result.StatusText));
+                        AppendLog(string.Format("[{0}/{1}] OK: {2} ({3})", stepIdx, targets.Count, logName, result.StatusText));
+                        string folder = _dryRun ? null : FindInstallFolder(card.Item);
+                        if (!_dryRun) AppendLog("  Installed to: " + (folder ?? "(location not reported by the installer)"));
                     }
                     else
                     {
                         failCount++;
                         failedNames.Add(itemName);
-                        AppendLog(string.Format("[{0}/{1}] FAIL: {2} ({3})", stepIdx, targets.Count, itemName, result.StatusText));
+                        string[] lastOutput;
+                        lock (_recentOutput) lastOutput = _recentOutput.ToArray();
+                        if (lastOutput.Length > 0) AppendLog("  Last output:");
+                        foreach (string outputLine in lastOutput) AppendLog("    " + outputLine);
+                        AppendLog(string.Format("[{0}/{1}] FAIL: {2} ({3})", stepIdx, targets.Count, logName, result.StatusText));
                     }
 
                     if (!_dryRun)
@@ -4536,8 +4667,8 @@ namespace BootBox
                     Window.Dispatcher.Invoke(new Action(delegate
                     {
                         if (needsManual) card.SetMissingStatus("설치 필요", "Needs Setup");
-                        else if (result.Success) card.SetInstalledStatus(result.StatusText, "Done");
-                        else card.SetErrorStatus(result.StatusText, "Failed");
+                        else if (result.Success) card.SetInstalledStatus(result.StatusKo, "Done");
+                        else card.SetErrorStatus(result.StatusKo, "Failed");
                         _progressBar.Value = stepIdx;
                         int pct = (int)Math.Round((stepIdx * 100.0) / targets.Count);
                         _lblProgressPct.Text = string.Format("{0}% ({1}/{2})", pct, stepIdx, targets.Count);
@@ -4579,7 +4710,6 @@ namespace BootBox
                     _lblSidebarDetail.Text = string.Format("{0} / {1}", instNow, _allCards.Count);
                     _sidebarMiniBar.Value = instNow;
                     ApplyFilter();
-                    UpdateSelectedCount();
                     if (!_dryRun)
                     {
                         CheckPendingResumeSession();
@@ -4706,6 +4836,10 @@ namespace BootBox
             int manualCount = _visibleCards.Count;
             SetSupportFilter("PKG_EXT");
             int pkgExtCount = _visibleCards.Count;
+            if (!_lblSelectedCount.Text.Contains(" / " + pkgExtCount + ")"))
+            {
+                throw new InvalidOperationException("Selected count does not follow the filter.");
+            }
             SetSupportFilter("ALL");
             if (wingetSupportedCount == 0 || manualCount == 0 ||
                 (wingetSupportedCount + manualCount + pkgExtCount) != _allCards.Count)
@@ -4837,6 +4971,19 @@ namespace BootBox
             if (!foundCollapsedChild || _visibleCards.Count != _allCards.Count)
             {
                 throw new InvalidOperationException("2-level group collapse/expand self-test failed.");
+            }
+
+            BootBoxShared.ProgressSummary ps = new BootBoxShared.ProgressSummary();
+            ps.Finish("찾음 Unity Hub [Unity.UnityHub] 버전 4.0.4");
+            bool phasesOk = ps.Phase == "Preparing";
+            ps.Finish("다운로드 중 https://example.com/setup.exe");
+            ps.Update("███▎    512 MB /  2.00 GB");
+            phasesOk = phasesOk && ps.Phase == "Downloading" && ps.Progress == "512 MB / 2.00 GB (25%)";
+            phasesOk = phasesOk && !ps.Finish("██████   2.00 GB / 2.00 GB") && ps.Phase == "Downloading";
+            ps.Finish("설치 관리자 해시를 확인했습니다.");
+            if (!phasesOk || ps.Phase != "Installing" || ps.Progress != "")
+            {
+                throw new InvalidOperationException("Progress summary self-test failed.");
             }
 
             if (!PathExistsWithWildcard("%SystemRoot%\\System*\\cmd.exe") ||
@@ -5610,6 +5757,15 @@ namespace BootBox
                 }
                 catch
                 {
+                    MessageBox.Show(
+                        AppLang.T(
+                            "관리자 권한 없이 BootBox를 엽니다.\n설치할 때 Windows가 프로그램마다 권한을 다시 물을 수 있습니다.\n\n한 번만 승인하려면 BootBox를 닫고 다시 실행한 뒤 '예'를 누르세요.",
+                            "BootBox is opening without administrator rights.\nWindows may ask for approval again for each program you install.\n\nTo approve only once, close BootBox, open it again, and choose 'Yes'."
+                        ),
+                        "BootBox",
+                        MessageBoxButton.OK,
+                        MessageBoxImage.Information
+                    );
                 }
             }
 

@@ -3,6 +3,7 @@ BootBox is a one-window setup tool for freshly formatted Windows PCs.
 - 32 apps, dev tools, AI coding CLIs, C/C++ and Python toolchains, and Unity tools
 - Detects what is already installed and resumes after a stop or reboot
 - Shows the approximate size of each item and of your selection
+- Shows live download progress and where each program was installed
 - English and Korean interface
 
 **Install:** download `BootBox_Setup.exe` below and run it on 64-bit Windows 10 or 11.
