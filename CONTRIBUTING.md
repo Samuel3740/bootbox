@@ -46,6 +46,7 @@ Add an entry to [`config/apps.json`](config/apps.json):
   "description": "오픈소스 압축 프로그램",
   "descriptionEn": "Open-source file archiver",
   "defaultChecked": false,
+  "sizeMB": 100,
   "type": "winget",
   "wingetIds": ["7zip.7zip"],
   "detectPaths": ["%ProgramFiles%\\7-Zip\\7zFM.exe"]
@@ -56,6 +57,7 @@ Add an entry to [`config/apps.json`](config/apps.json):
 - Copy the `group` and `category` names exactly from an existing entry.
 - Write both the Korean and English text. If you only know one language, say so in the pull request and we will help.
 - Keep `defaultChecked` set to `false`.
+- `sizeMB` is the approximate installed size in MB, used for the size estimate.
 - Confirm the package ID with `winget show --exact --id <package ID> --source winget`.
 - Add at least one detection rule (`detectPaths`, `detectCommands`, or `detectRegistryPattern`). Otherwise BootBox cannot show the app as installed.
 - If winget does not have the app, use the `local-or-url` type with an official `https://` page. See `easydsp` for an example.

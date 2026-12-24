@@ -297,6 +297,7 @@ namespace BootBox
         [DataMember(Name = "description")] public string Description;
         [DataMember(Name = "descriptionEn")] public string DescriptionEn;
         [DataMember(Name = "defaultChecked")] public bool DefaultChecked;
+        [DataMember(Name = "sizeMB")] public int SizeMB;
         [DataMember(Name = "type")] public string Type;
         [DataMember(Name = "wingetIds")] public string[] WingetIds;
         [DataMember(Name = "wingetVersion")] public string WingetVersion;
@@ -346,6 +347,19 @@ namespace BootBox
                 if (AppLang.IsEn && !string.IsNullOrWhiteSpace(Item.DescriptionEn)) return Item.DescriptionEn;
                 return Item.Description ?? "";
             }
+        }
+
+        public static string FormatSize(long mb)
+        {
+            string value = mb >= 1024
+                ? (mb / 1024.0).ToString("0.#", System.Globalization.CultureInfo.InvariantCulture) + " GB"
+                : mb + " MB";
+            return (AppLang.IsEn ? "~" : "약 ") + value;
+        }
+
+        public string SizeText
+        {
+            get { return Item.SizeMB > 0 ? FormatSize(Item.SizeMB) : ""; }
         }
 
         public string Group
@@ -1363,6 +1377,7 @@ namespace BootBox
         private TextBlock _lblStatus;
         private int _lastScanInstalled = -1;
         private TextBlock _lblSelectedCount;
+        private TextBlock _lblSelectedSize;
         private TextBlock _lblSidebarSummary;
         private TextBlock _lblSidebarDetail;
         private ProgressBar _sidebarMiniBar;
@@ -1685,8 +1700,9 @@ namespace BootBox
                              TextTrimming='CharacterEllipsis'/>
                 </StackPanel>
 
-                <!-- Right Pill Badges -->
-                <StackPanel Grid.Column='2' Orientation='Horizontal' VerticalAlignment='Center'>
+                <!-- Right Pill Badges + approximate size -->
+                <StackPanel Grid.Column='2' VerticalAlignment='Center'>
+                <StackPanel Orientation='Horizontal'>
                   <!-- Method / winget Support Pill -->
                   <Border Background='{Binding TypeBadgeBg}' BorderBrush='{Binding TypeBadgeBorder}' ToolTip='{Binding BadgeTooltip}' BorderThickness='1' CornerRadius='12' Width='120' Height='24' Margin='0,0,8,0' VerticalAlignment='Center'>
                     <TextBlock Text='{Binding TypeBadge}' FontSize='11' Foreground='{Binding TypeBadgeFg}' FontWeight='SemiBold' HorizontalAlignment='Center' VerticalAlignment='Center' TextTrimming='CharacterEllipsis'/>
@@ -1698,6 +1714,8 @@ namespace BootBox
                       <TextBlock Text='{Binding StatusText}' FontSize='11.2' FontWeight='SemiBold' Foreground='{Binding StatusFg}' MaxWidth='84' TextTrimming='CharacterEllipsis' VerticalAlignment='Center'/>
                     </StackPanel>
                   </Border>
+                </StackPanel>
+                <TextBlock Text='{Binding SizeText}' FontSize='10.5' Foreground='#8E929C' HorizontalAlignment='Right' Margin='0,3,4,-6'/>
                 </StackPanel>
               </Grid>
             </Border>
@@ -1981,10 +1999,12 @@ namespace BootBox
           <ColumnDefinition Width='Auto'/>
           <ColumnDefinition Width='*'/>
           <ColumnDefinition Width='Auto'/>
+          <ColumnDefinition Width='Auto'/>
         </Grid.ColumnDefinitions>
         <CheckBox x:Name='ChkMasterSelect' Grid.Column='0' Style='{StaticResource MasterTriCheckBox}' Margin='0,0,14,0'/>
         <TextBlock x:Name='LblStatus' Grid.Column='1' Text='설치할 항목을 확인한 뒤 하단의 [선택 항목 설치 시작]을 클릭하세요.' FontSize='12.2' Foreground='#B0B4BE' VerticalAlignment='Center' TextTrimming='CharacterEllipsis'/>
-        <TextBlock x:Name='LblSelectedCount' Grid.Column='2' Text='선택됨: 0 / 0개' FontSize='12.5' FontWeight='SemiBold' Foreground='#EAEAEA' VerticalAlignment='Center' Margin='12,0,0,0'/>
+        <TextBlock x:Name='LblSelectedSize' Grid.Column='2' FontSize='12.5' FontWeight='SemiBold' Foreground='#8FB8FF' VerticalAlignment='Center' Margin='12,0,0,0'/>
+        <TextBlock x:Name='LblSelectedCount' Grid.Column='3' Text='선택됨: 0 / 0개' FontSize='12.5' FontWeight='SemiBold' Foreground='#EAEAEA' VerticalAlignment='Center' Margin='12,0,0,0'/>
       </Grid>
 
       <!-- Row 4: Modern Card List -->
@@ -2210,6 +2230,7 @@ namespace BootBox
             _lblEmptyFilterState = (TextBlock)Window.FindName("LblEmptyFilterState");
             _lblStatus = (TextBlock)Window.FindName("LblStatus");
             _lblSelectedCount = (TextBlock)Window.FindName("LblSelectedCount");
+            _lblSelectedSize = (TextBlock)Window.FindName("LblSelectedSize");
             _lblSidebarSummary = (TextBlock)Window.FindName("LblSidebarSummary");
             _lblSidebarDetail = (TextBlock)Window.FindName("LblSidebarDetail");
             _sidebarMiniBar = (ProgressBar)Window.FindName("SidebarMiniBar");
@@ -3152,9 +3173,20 @@ namespace BootBox
         private void UpdateSelectedCount()
         {
             int checkedCount = 0;
+            long checkedMB = 0;
+            bool sizeUnknown = false;
             foreach (AppCardModel c in _allCards)
             {
-                if (c.IsChecked) checkedCount++;
+                if (!c.IsChecked) continue;
+                checkedCount++;
+                if (c.Item.SizeMB > 0) checkedMB += c.Item.SizeMB;
+                else sizeUnknown = true;
+            }
+            if (_lblSelectedSize != null)
+            {
+                // "+" = a checked custom item has no sizeMB, so the real total is larger.
+                _lblSelectedSize.Text = (AppLang.IsEn ? "Est. size: " : "예상 설치 용량: ")
+                    + AppCardModel.FormatSize(checkedMB) + (sizeUnknown ? "+" : "");
             }
             if (_lblSelectedCount != null)
             {
@@ -4742,6 +4774,13 @@ namespace BootBox
             if (_chkMasterSelect.IsChecked != true)
             {
                 throw new InvalidOperationException("Master checkbox all-checked state self-test failed.");
+            }
+            long allMB = 0;
+            foreach (AppCardModel c in _allCards) allMB += Math.Max(0, c.Item.SizeMB);
+            if (!_lblSelectedSize.Text.Contains(AppCardModel.FormatSize(allMB))
+                || !AppCardModel.FormatSize(1536).EndsWith("1.5 GB") || !AppCardModel.FormatSize(512).EndsWith("512 MB"))
+            {
+                throw new InvalidOperationException("Selected size total self-test failed.");
             }
             for (int idx = 0; idx < _allCards.Count; idx++) _allCards[idx].IsChecked = savedChecks[idx];
             UpdateSelectedCount();

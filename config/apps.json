@@ -10,7 +10,8 @@
     "description": "포맷 직후 각종 프로그램 실행 오류(DLL 누락) 방지용 필수 런타임",
     "descriptionEn": "Essential VC++ runtime libraries preventing missing-DLL startup errors on a fresh PC",
     "defaultChecked": false,
-    "type": "winget",
+
+    "sizeMB": 40,    "type": "winget",
     "wingetIds": [
       "Microsoft.VCRedist.2015+.x64",
       "Microsoft.VCRedist.2015+.x86"
@@ -28,7 +29,8 @@
     "description": "Google의 웹 브라우저",
     "descriptionEn": "Web browser from Google",
     "defaultChecked": false,
-    "type": "winget",
+
+    "sizeMB": 530,    "type": "winget",
     "wingetIds": [
       "Google.Chrome"
     ],
@@ -49,7 +51,8 @@
     "description": "빠른 압축 및 압축 해제 유틸리티",
     "descriptionEn": "Fast archive compression and extraction utility",
     "defaultChecked": false,
-    "type": "winget",
+
+    "sizeMB": 30,    "type": "winget",
     "wingetIds": [
       "Bandisoft.Bandizip"
     ],
@@ -68,7 +71,8 @@
     "description": "협업 소통 및 파일 공유용 메신저",
     "descriptionEn": "Desktop messenger for team communication and file sharing",
     "defaultChecked": false,
-    "type": "winget",
+
+    "sizeMB": 400,    "type": "winget",
     "wingetIds": [
       "Kakao.KakaoTalk"
     ],
@@ -89,7 +93,8 @@
     "description": "내 기기들을 안전하게 연결하는 사설 네트워크(VPN)",
     "descriptionEn": "Zero-config mesh VPN that securely connects your devices",
     "defaultChecked": false,
-    "type": "winget",
+
+    "sizeMB": 100,    "type": "winget",
     "wingetIds": [
       "Tailscale.Tailscale"
     ],
@@ -108,7 +113,8 @@
     "description": "네트워크 패킷 분석 도구 (실시간 캡처용 Npcap은 https://npcap.com 참고)",
     "descriptionEn": "Network protocol and packet analyzer (see https://npcap.com for live capture driver)",
     "defaultChecked": false,
-    "type": "winget",
+
+    "sizeMB": 280,    "type": "winget",
     "wingetIds": [
       "WiresharkFoundation.Wireshark"
     ],
@@ -127,7 +133,8 @@
     "description": "installers 폴더 내 설치파일 자동 실행 (없을 시 공식 다운로드 페이지 오픈 · Windows ISO 별도)",
     "descriptionEn": "Runs local installer from installers folder or opens official page (Windows ISO separate)",
     "defaultChecked": false,
-    "type": "local-or-url",
+
+    "sizeMB": 530,    "type": "local-or-url",
     "filePattern": "*VMware-workstation*",
     "url": "https://www.vmware.com/products/desktop-hypervisor/workstation-and-fusion",
     "detectPaths": [
@@ -147,7 +154,8 @@
     "description": "소스코드 버전 관리 및 AI 코딩 에이전트 필수 도구",
     "descriptionEn": "Distributed version control system required by development tools and AI coding agents",
     "defaultChecked": false,
-    "type": "winget",
+
+    "sizeMB": 330,    "type": "winget",
     "wingetIds": [
       "Git.Git"
     ],
@@ -169,7 +177,8 @@
     "description": "Unity 3D 모델·텍스처·오디오 등 대용량 에셋 Git 관리 플러그인 (설치 시 git lfs install 자동 초기화)",
     "descriptionEn": "Git extension for versioning large Unity 3D models, textures & audio (auto-runs git lfs install)",
     "defaultChecked": false,
-    "type": "winget",
+
+    "sizeMB": 15,    "type": "winget",
     "wingetIds": [
       "GitHub.GitLFS"
     ],
@@ -193,7 +202,8 @@
     "description": "Python 3.12 런타임 및 pip 패키지 관리자 (PATH 자동 등록)",
     "descriptionEn": "Python 3.12 runtime and pip package manager with automatic PATH registration",
     "defaultChecked": false,
-    "type": "winget",
+
+    "sizeMB": 160,    "type": "winget",
     "wingetIds": [
       "Python.Python.3.12"
     ],
@@ -213,7 +223,8 @@
     "description": "초고속 Python venv 및 패키지 설치 도구",
     "descriptionEn": "Extremely fast Python package installer and virtual environment manager",
     "defaultChecked": false,
-    "type": "winget",
+
+    "sizeMB": 50,    "type": "winget",
     "wingetIds": [
       "astral-sh.uv"
     ],
@@ -236,7 +247,8 @@
     "description": "JavaScript/TypeScript 런타임 및 npm 글로벌 CLI 구동 환경",
     "descriptionEn": "JavaScript/TypeScript runtime and npm environment for global developer CLIs",
     "defaultChecked": false,
-    "type": "winget",
+
+    "sizeMB": 110,    "type": "winget",
     "wingetIds": [
       "OpenJS.NodeJS.LTS"
     ],
@@ -255,7 +267,8 @@
     "description": "C# · Unity 스크립트 분석기(Roslyn) 및 .NET 빌드 필수 SDK",
     "descriptionEn": "Essential .NET 8 LTS SDK for C# development, Unity Roslyn analyzers, and build tooling",
     "defaultChecked": false,
-    "type": "winget",
+
+    "sizeMB": 600,    "type": "winget",
     "wingetIds": [
       "Microsoft.DotNet.SDK.8"
     ],
@@ -275,7 +288,8 @@
     "description": "pytest, ruff(초고속 린터/포매터), mypy, ipython, virtualenv",
     "descriptionEn": "pytest, ruff (fast linter/formatter), mypy, ipython, virtualenv",
     "defaultChecked": false,
-    "type": "pip",
+
+    "sizeMB": 200,    "type": "pip",
     "pipPackages": [
       "pytest",
       "ruff",
@@ -299,7 +313,8 @@
     "description": "numpy, scipy, matplotlib, pandas, pyserial(시리얼 통신), requests",
     "descriptionEn": "numpy, scipy, matplotlib, pandas, pyserial (MCU serial comms), requests",
     "defaultChecked": false,
-    "type": "pip",
+
+    "sizeMB": 600,    "type": "pip",
     "pipPackages": [
       "numpy",
       "scipy",
@@ -324,7 +339,8 @@
     "description": "경량 C/C++ 컴파일용 UCRT64 툴체인 설치 및 PATH 등록",
     "descriptionEn": "Lightweight UCRT64 C/C++ toolchain installed via pacman and added to user PATH",
     "defaultChecked": false,
-    "type": "msys2-toolchain",
+
+    "sizeMB": 2000,    "type": "msys2-toolchain",
     "wingetIds": [
       "MSYS2.MSYS2"
     ],
@@ -353,7 +369,8 @@
     "description": "C/C++ 크로스플랫폼 표준 빌드 생성기 및 고속 빌드 시스템",
     "descriptionEn": "Cross-platform C/C++ build system generator paired with fast Ninja build runner",
     "defaultChecked": false,
-    "type": "winget",
+
+    "sizeMB": 130,    "type": "winget",
     "wingetIds": [
       "Kitware.CMake",
       "Ninja-build.Ninja"
@@ -379,7 +396,8 @@
     "description": "C/C++ 컴파일러, 정적 분석 서버(clangd) 및 코드 포매터",
     "descriptionEn": "LLVM C/C++ compiler suite, clangd language server, and clang-format tool",
     "defaultChecked": false,
-    "type": "winget",
+
+    "sizeMB": 2500,    "type": "winget",
     "wingetIds": [
       "LLVM.LLVM"
     ],
@@ -401,7 +419,8 @@
     "description": "MSVC C/C++ 컴파일러 및 Windows SDK 워크로드 설치 (기존 VS 설치 시 워크로드만 자동 추가)",
     "descriptionEn": "MSVC C/C++ compiler & Windows SDK workload for Visual Studio (auto-modifies if VS is already installed)",
     "defaultChecked": false,
-    "type": "winget",
+
+    "sizeMB": 10000,    "type": "winget",
     "wingetIds": [
       "Microsoft.VisualStudio.Community"
     ],
@@ -420,7 +439,8 @@
     "description": "확장 기능과 원격 개발을 지원하는 경량 코드 에디터",
     "descriptionEn": "Lightweight code editor with extensions and remote development support",
     "defaultChecked": false,
-    "type": "winget",
+
+    "sizeMB": 970,    "type": "winget",
     "wingetIds": [
       "Microsoft.VisualStudioCode"
     ],
@@ -440,7 +460,8 @@
     "description": "Remote-SSH, C/C++, CMake, Python/Pylance, Claude, Gemini",
     "descriptionEn": "Remote-SSH, C/C++ Pack, CMake Tools, Python/Pylance, Claude, Gemini",
     "defaultChecked": false,
-    "type": "vscode-ext",
+
+    "sizeMB": 600,    "type": "vscode-ext",
     "extensions": [
       "ms-vscode-remote.remote-ssh",
       "ms-vscode.cpptools-extension-pack",
@@ -467,7 +488,8 @@
     "description": "Google AI-first 개발 플랫폼 데스크톱 앱/IDE",
     "descriptionEn": "Google AI-first agentic development desktop application and IDE",
     "defaultChecked": false,
-    "type": "winget",
+
+    "sizeMB": 580,    "type": "winget",
     "wingetIds": [
       "Google.Antigravity"
     ],
@@ -487,7 +509,8 @@
     "description": "여러 AI 코딩 에이전트를 동시에 쓰는 데스크톱 IDE",
     "descriptionEn": "Desktop workspace for running AI coding agents in parallel",
     "defaultChecked": false,
-    "type": "winget",
+
+    "sizeMB": 730,    "type": "winget",
     "wingetIds": [
       "StablyAI.Orca"
     ],
@@ -506,7 +529,8 @@
     "description": "터미널용 Google Antigravity 에이전트 CLI",
     "descriptionEn": "Google Antigravity agentic CLI for terminal workflows",
     "defaultChecked": false,
-    "type": "winget",
+
+    "sizeMB": 150,    "type": "winget",
     "wingetIds": [
       "Google.AntigravityCLI"
     ],
@@ -531,7 +555,8 @@
     "description": "터미널용 Anthropic Claude Code 에이전트 CLI",
     "descriptionEn": "Anthropic Claude Code agentic terminal CLI",
     "defaultChecked": false,
-    "type": "winget",
+
+    "sizeMB": 250,    "type": "winget",
     "wingetIds": [
       "Anthropic.ClaudeCode"
     ],
@@ -554,7 +579,8 @@
     "description": "터미널용 GitHub Copilot 에이전트 CLI",
     "descriptionEn": "GitHub Copilot agentic CLI for terminal development",
     "defaultChecked": false,
-    "type": "winget",
+
+    "sizeMB": 210,    "type": "winget",
     "wingetIds": [
       "GitHub.Copilot"
     ],
@@ -577,7 +603,8 @@
     "description": "GitHub 로그인 인증, PR/이슈 관리 및 Copilot 연동",
     "descriptionEn": "Official GitHub CLI for authentication, PR/issue workflows, and Copilot integration",
     "defaultChecked": false,
-    "type": "winget",
+
+    "sizeMB": 50,    "type": "winget",
     "wingetIds": [
       "GitHub.cli"
     ],
@@ -599,7 +626,8 @@
     "description": "Unity 계정·라이선스 인증 및 Unity 6.3 LTS + Universal 3D(URP) 템플릿·빌드 모듈 관리 허브",
     "descriptionEn": "Official hub for Unity licensing, Unity 6.3 LTS + Universal 3D (URP) templates, build modules & projects",
     "defaultChecked": false,
-    "type": "winget",
+
+    "sizeMB": 500,    "type": "winget",
     "wingetIds": [
       "Unity.UnityHub"
     ],
@@ -620,7 +648,8 @@
     "description": "Unity 6.3 LTS(6000.3) 엔진 직접 설치 — Universal 3D(URP) 기본 지원 (플랫폼 모듈 맞춤 설치는 Unity Hub 권장)",
     "descriptionEn": "Direct install of Unity 6.3 LTS (6000.3) supporting Universal 3D (URP) out of the box (use Unity Hub for platform modules)",
     "defaultChecked": false,
-    "type": "winget",
+
+    "sizeMB": 10000,    "type": "winget",
     "wingetIds": [
       "Unity.Unity.6000"
     ],
@@ -642,7 +671,8 @@
     "description": "Visual Studio Tools for Unity 공식 플러그인 (C# 스크립팅 · 에디터 디버거 · ShaderLab/HLSL 지원)",
     "descriptionEn": "Official Visual Studio Tools for Unity workload (C#, Unity debugger, ShaderLab/HLSL)",
     "defaultChecked": false,
-    "type": "winget",
+
+    "sizeMB": 5000,    "type": "winget",
     "wingetIds": [
       "Microsoft.VisualStudio.Community"
     ],
@@ -661,7 +691,8 @@
     "description": "VS Code에서 Unity를 개발할 때 쓰는 Microsoft 공식 Unity for VS Code · C# Dev Kit · C# 확장 3종 (필요 시 선택)",
     "descriptionEn": "Optional lightweight Unity for VS Code, C# Dev Kit & C# extension bundle alongside Visual Studio Community",
     "defaultChecked": false,
-    "type": "vscode-ext",
+
+    "sizeMB": 300,    "type": "vscode-ext",
     "extensions": [
       "ms-dotnettools.csharp",
       "ms-dotnettools.csdevkit",
@@ -683,7 +714,8 @@
     "description": "installers 폴더 내 설치파일 자동 실행 (없을 시 공식 다운로드 페이지 오픈)",
     "descriptionEn": "Runs local installer from installers folder (or opens official download page)",
     "defaultChecked": false,
-    "type": "local-or-url",
+
+    "sizeMB": 90,    "type": "local-or-url",
     "filePattern": "*easyDSP*",
     "url": "https://www.easydsp.com",
     "detectPaths": [
