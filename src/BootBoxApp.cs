@@ -3272,13 +3272,7 @@ namespace BootBox
 
         internal static string ResolveWingetExe()
         {
-            string found = FindCommandInPath("winget.exe");
-            if (found != null) return found;
-            string fallback = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Microsoft\\WindowsApps\\winget.exe"
-            );
-            return File.Exists(fallback) ? fallback : null;
+            return BootBoxShared.WingetAlias.Resolve();
         }
 
         private static string ResolvePythonExe()
@@ -3668,6 +3662,53 @@ namespace BootBox
         // =====================================================================
         private static readonly Regex SpinnerLineRx = new Regex(@"^[-\\|/]+$", RegexOptions.Compiled, TimeSpan.FromSeconds(1));
 
+        private void AppendProcessOutput(string line)
+        {
+            string trimmed = line.Trim();
+            if (trimmed.Length > 1 && !SpinnerLineRx.IsMatch(trimmed))
+            {
+                AppendLog("  " + trimmed);
+            }
+        }
+
+        // 일반 프로그램도 바꿀 수 있는 폴더의 도구(pip, npm, code, MSYS2, git)는 관리자 권한 없이 실행한다
+        private int RunAsStandardUser(string filePath, string arguments)
+        {
+            if (_dryRun || !Program.IsAdministrator())
+            {
+                return RunExternalProcess(filePath, arguments);
+            }
+
+            BootBoxShared.StandardUserProcess proc;
+            lock (_procLock)
+            {
+                if (_forceKillRequested)
+                {
+                    return -1;
+                }
+                proc = BootBoxShared.StandardUserProcess.Start(filePath, arguments, AppendProcessOutput);
+                _activeChildProcess = proc.Process;
+            }
+            try
+            {
+                int code = proc.WaitForExit();
+                return _forceKillRequested ? -1 : code;
+            }
+            finally
+            {
+                lock (_procLock)
+                {
+                    _activeChildProcess = null;
+                    proc.Dispose();
+                }
+            }
+        }
+
+        private static string CmdExe
+        {
+            get { return Path.Combine(Environment.SystemDirectory, "cmd.exe"); }
+        }
+
         private int RunExternalProcess(string filePath, string arguments)
         {
             if (_dryRun)
@@ -3697,11 +3738,7 @@ namespace BootBox
                 {
                     if (e.Data != null)
                     {
-                        string trimmed = e.Data.Trim();
-                        if (trimmed.Length > 1 && !SpinnerLineRx.IsMatch(trimmed))
-                        {
-                            AppendLog("  " + trimmed);
-                        }
+                        AppendProcessOutput(e.Data);
                     }
                 };
                 proc.OutputDataReceived += handler;
@@ -3894,7 +3931,7 @@ namespace BootBox
                             if (npm != null)
                             {
                                 AppendLog(AppLang.T("npm 글로벌 패키지로 대체 설치 시도: ", "Trying a global npm package instead: ") + item.FallbackNpmPackage);
-                                int nc = RunExternalProcess("cmd.exe", string.Format("/d /c \"\"{0}\" install -g {1}\"", npm, item.FallbackNpmPackage));
+                                int nc = RunAsStandardUser(CmdExe, string.Format("/d /c \"\"{0}\" install -g {1}\"", npm, item.FallbackNpmPackage));
                                 if (nc == 0) { allOk = true; lastStatus = AppLang.T("설치 완료", "Installed"); }
                             }
                         }
@@ -3925,7 +3962,7 @@ namespace BootBox
                     if (gitExe != null)
                     {
                         AppendLog(AppLang.T("Git LFS 글로벌 훅 활성화(git lfs install) 실행 중...", "Activating global Git LFS hooks (git lfs install)..."));
-                        RunExternalProcess(gitExe, "lfs install");
+                        RunAsStandardUser(gitExe, "lfs install");
                     }
                 }
 
@@ -3954,7 +3991,7 @@ namespace BootBox
                     StepResult r = RunWingetPackage(wingetExe, "MSYS2.MSYS2", null, null);
                     if (!r.Success && !File.Exists(msysBash)) return r;
                     AppendLog(AppLang.T("MSYS2 최초 환경 초기화 워밍업 실행 중...", "Running first-time MSYS2 initialization..."));
-                    RunExternalProcess(msysBash, "-lc \"exit\"");
+                    RunAsStandardUser(msysBash, "-lc \"exit\"");
                 }
                 else
                 {
@@ -3981,7 +4018,7 @@ namespace BootBox
 
                 string pkgs = string.Join(" ", validPacman.ToArray());
                 AppendLog(AppLang.T("MSYS2 pacman으로 C/C++ 툴체인 설치 중: ", "Installing the C/C++ toolchain with MSYS2 pacman: ") + pkgs);
-                int pc = RunExternalProcess(msysBash, "-lc \"pacman -Sy --noconfirm --needed " + pkgs + "\"");
+                int pc = RunAsStandardUser(msysBash, "-lc \"pacman -Sy --noconfirm --needed " + pkgs + "\"");
                 if (pc != 0) return new StepResult(false, string.Format(AppLang.T("pacman 오류({0})", "pacman error({0})"), pc));
 
                 if (item.PostPathAdd != null && !_dryRun)
@@ -4021,7 +4058,7 @@ namespace BootBox
                 }
                 string pkgs = string.Join(" ", validPip.ToArray());
                 AppendLog(AppLang.T("pip 패키지 설치 중: ", "Installing pip packages: ") + pkgs);
-                int code = RunExternalProcess(py ?? "python.exe", "-m pip install --upgrade pip " + pkgs);
+                int code = RunAsStandardUser(py ?? "python.exe", "-m pip install --upgrade pip " + pkgs);
                 return code == 0 ? new StepResult(true, AppLang.T("설치 완료", "Installed")) : new StepResult(false, string.Format(AppLang.T("실패({0})", "Failed({0})"), code));
             }
 
@@ -4050,7 +4087,7 @@ namespace BootBox
                             continue;
                         }
                         AppendLog(AppLang.T("VS Code 확장 설치 중: ", "Installing VS Code extension: ") + ext);
-                        int ec = RunExternalProcess("cmd.exe", string.Format("/d /c \"\"{0}\" --install-extension {1} --force\"", codeCmd ?? "code.cmd", ext));
+                        int ec = RunAsStandardUser(CmdExe, string.Format("/d /c \"\"{0}\" --install-extension {1} --force\"", codeCmd ?? "code.cmd", ext));
                         if (ec != 0) failed++;
                     }
                 }
@@ -4189,9 +4226,7 @@ namespace BootBox
                     AppendLog(AppLang.T("공식 다운로드 페이지(HTTPS)를 엽니다: ", "Opening the official download page (HTTPS): ") + safeUrl);
                     if (!_dryRun)
                     {
-                        ProcessStartInfo urlPsi = new ProcessStartInfo(safeUrl);
-                        urlPsi.UseShellExecute = true;
-                        Process.Start(urlPsi);
+                        BootBoxShared.StandardUserProcess.OpenUri(safeUrl, Program.IsAdministrator());
                     }
                     return new StepResult(true, AppLang.T("페이지 열림", "Page opened")) { NeedsManualSetup = true };
                 }
@@ -4267,7 +4302,7 @@ namespace BootBox
                 );
                 if (ans == MessageBoxResult.Yes)
                 {
-                    Process.Start("ms-windows-store://pdp/?productid=9NBLGGH4NNS1");
+                    BootBoxShared.StandardUserProcess.OpenUri("ms-windows-store://pdp/?productid=9NBLGGH4NNS1", Program.IsAdministrator());
                     return;
                 }
             }
@@ -4592,9 +4627,40 @@ namespace BootBox
             }
         }
 
+        // 관리자 권한일 때, 도구가 실제로 일반 권한(Medium 무결성)으로 실행되고 출력과 종료 코드가 돌아오는지 검증
+        private static string CheckStandardUserLaunch()
+        {
+            if (BootBoxShared.WingetAlias.IsGenuine(Path.Combine(Environment.SystemDirectory, "cmd.exe")))
+            {
+                throw new InvalidOperationException("winget alias self-test failed: an ordinary file was accepted.");
+            }
+            if (!Program.IsAdministrator()) return "NotAdmin";
+
+            StringBuilder output = new StringBuilder();
+            Action<string> collect = delegate(string line) { lock (output) { output.AppendLine(line); } };
+            int code;
+            using (BootBoxShared.StandardUserProcess p = BootBoxShared.StandardUserProcess.Start(
+                Path.Combine(Environment.SystemDirectory, "whoami.exe"), "/groups /fo csv /nh", collect))
+            {
+                code = p.WaitForExit();
+            }
+            string groups;
+            lock (output) { groups = output.ToString(); }
+            if (code != 0 || !groups.Contains("S-1-16-8192") || groups.Contains("S-1-16-12288"))
+            {
+                throw new InvalidOperationException("Standard user launch self-test failed (exit code " + code + "):\n" + groups);
+            }
+            using (BootBoxShared.StandardUserProcess p = BootBoxShared.StandardUserProcess.Start(CmdExe, "/d /c exit 7", collect))
+            {
+                if (p.WaitForExit() != 7) throw new InvalidOperationException("Standard user exit code self-test failed.");
+            }
+            return "OK";
+        }
+
         public string RunSelfTestSummary()
         {
             SecurityValidator.RunSecuritySelfTests();
+            string standardUserCheck = CheckStandardUserLaunch();
             // 로드된 전체 apps.json 항목이 보안 화이트리스트 규칙을 만족하는지 전수 검증
             foreach (AppCardModel card in _allCards)
             {
@@ -4749,8 +4815,8 @@ namespace BootBox
             }
 
             return string.Format(
-                "SELFTEST_OK: UI=WPF-ORCA-Monochrome Lang=KO+EN Security=Hardened Features=2LevelCat+Unity6.3+VsModify+SafeResume Items={0} Groups={1} Categories={2} Winget={3} NonWinget={4} PkgExt={5} Installed={6} Missing={7} LogVisible={8}",
-                _allCards.Count, groupCount, subCatCount, wingetSupportedCount, manualCount, pkgExtCount, installed, expectedMissing, _logVisible
+                "SELFTEST_OK: UI=WPF-ORCA-Monochrome Lang=KO+EN Security=Hardened Features=2LevelCat+Unity6.3+VsModify+SafeResume Items={0} Groups={1} Categories={2} Winget={3} NonWinget={4} PkgExt={5} Installed={6} Missing={7} LogVisible={8} StandardUser={9} WingetAlias={10}",
+                _allCards.Count, groupCount, subCatCount, wingetSupportedCount, manualCount, pkgExtCount, installed, expectedMissing, _logVisible, standardUserCheck, ResolveWingetExe() != null ? "Verified" : "NotFound"
             );
         }
     }
