@@ -1,6 +1,5 @@
 using System;
 using System.Diagnostics;
-using System.Globalization;
 using System.IO;
 using System.Security.Principal;
 using System.Threading;
@@ -33,7 +32,7 @@ namespace BootBoxUninstaller
                 }
             }
             catch { }
-            return !CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("ko", StringComparison.OrdinalIgnoreCase);
+            return true; // 저장된 언어 설정이 없으면 기본값은 영어
         }
 
         private static bool IsAdministrator()
@@ -102,12 +101,14 @@ namespace BootBoxUninstaller
         {
             bool silent = false;
             bool elevatedConfirmed = false;
+            bool deleteAll = false;
             bool? langOverrideEn = null;
 
             for (int i = 0; i < args.Length; i++)
             {
                 string a = args[i];
                 if (a.Equals("--silent", StringComparison.OrdinalIgnoreCase)) silent = true;
+                else if (a.Equals("--delete-all", StringComparison.OrdinalIgnoreCase)) deleteAll = true;
                 else if (a.Equals("--elevated-confirmed", StringComparison.OrdinalIgnoreCase)) elevatedConfirmed = true;
                 else if (a.Equals("--lang", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
                 {
@@ -131,6 +132,19 @@ namespace BootBoxUninstaller
                     MessageBoxIcon.Question
                 );
                 if (ans != DialogResult.Yes) return 0;
+
+                if (BootBoxShared.UserData.HasUserFiles(AppDomain.CurrentDomain.BaseDirectory))
+                {
+                    deleteAll = MessageBox.Show(
+                        en
+                            ? "Also delete your installer files, logs and edited list?\n\nChoose 'No' to keep them."
+                            : "직접 넣은 설치 파일, 로그, 편집한 목록도 모두 삭제하시겠습니까?\n\n'아니요'를 누르면 남겨 둡니다.",
+                        en ? "Delete Your Files" : "사용자 파일 삭제",
+                        MessageBoxButtons.YesNo,
+                        MessageBoxIcon.Question,
+                        MessageBoxDefaultButton.Button2
+                    ) == DialogResult.Yes;
+                }
             }
 
             string installDir = AppDomain.CurrentDomain.BaseDirectory.TrimEnd('\\');
@@ -142,7 +156,7 @@ namespace BootBoxUninstaller
                 {
                     ProcessStartInfo elevPsi = new ProcessStartInfo();
                     elevPsi.FileName = Process.GetCurrentProcess().MainModule.FileName;
-                    elevPsi.Arguments = "--elevated-confirmed --lang " + (en ? "en" : "ko") + (silent ? " --silent" : "");
+                    elevPsi.Arguments = "--elevated-confirmed --lang " + (en ? "en" : "ko") + (silent ? " --silent" : "") + (deleteAll ? " --delete-all" : "");
                     elevPsi.WorkingDirectory = Environment.SystemDirectory;
                     elevPsi.Verb = "runas";
                     elevPsi.UseShellExecute = true;
@@ -244,7 +258,16 @@ namespace BootBoxUninstaller
                 {
                     ProcessStartInfo psi = new ProcessStartInfo();
                     psi.FileName = "cmd.exe";
-                    psi.Arguments = string.Format("/d /c ping 127.0.0.1 -n 2 >nul & rmdir /s /q \"{0}\"", cleanInstallDir);
+                    if (deleteAll)
+                    {
+                        psi.Arguments = string.Format("/d /c ping 127.0.0.1 -n 2 >nul & rmdir /s /q \"{0}\"", cleanInstallDir);
+                    }
+                    else
+                    {
+                        // 사용자 파일은 남기고, 폴더는 비어 있을 때만 삭제된다
+                        BootBoxShared.UserData.RemoveProgramFiles(cleanInstallDir, true);
+                        psi.Arguments = string.Format("/d /c ping 127.0.0.1 -n 2 >nul & del /f /q \"{0}\\Uninstall.exe\" & rmdir \"{0}\"", cleanInstallDir);
+                    }
                     psi.WorkingDirectory = Environment.SystemDirectory;
                     psi.CreateNoWindow = true;
                     psi.UseShellExecute = false;

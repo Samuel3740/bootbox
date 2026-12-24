@@ -1,6 +1,6 @@
 # BootBox
 
-Windows PC 포맷 직후, 별도 런타임이나 사전 환경 설정 없이 실행 파일 하나로 **필수 프로그램 · 원격 개발 도구 · AI 코딩 CLI · C/C++ · Python 개발 환경**을 일괄 설치해 주는 네이티브 Windows GUI 설치기입니다.
+Windows PC 포맷 직후, 별도 런타임이나 사전 환경 설정 없이 실행 파일 하나로 **필수 프로그램 · 원격 개발 도구 · AI 코딩 CLI · C/C++/Python · Unity 게임 개발 환경**을 일괄 설치해 주는 네이티브 Windows GUI 설치기입니다.
 
 ---
 
@@ -14,10 +14,11 @@ Windows PC 포맷 직후, 별도 런타임이나 사전 환경 설정 없이 실
 - **ORCA 스타일 다크 모노톤 네이티브 UI & 실시간 한/영(`KO` · `EN`) 전환**:
   - Windows 10 / 11 기본 내장 `.NET Framework 4.x WPF` 런타임만 사용하여 포맷 직후 추가 설치 없이 즉시 실행되며, 뒤쪽에 콘솔 창이 뜨지 않습니다.
   - 매트 차콜(`#2A2A2A` / `#292C33` / `#171717`) & 오프화이트(`#E5E5E5`) 모노톤 디자인과 전용 다크 아이콘을 적용했습니다.
-  - **설치 마법사(`BootBox_Setup.exe`), 본 프로그램(`BootBox.exe`), 목록 편집 팝업** 어디서든 **`🌐 한국어 ▾` / `🌐 English ▾` 언어 선택 드롭다운**을 열어 원하는 언어(`한국어` / `English`)를 즉시 선택·전환할 수 있으며, Setup에서 선택한 언어가 설치 후 본 프로그램까지 자동 연동됩니다.
-  - **사이드바 접기 · 펼치기(`◧`) 및 드래그 폭 조절(`190px ~ 380px`)**, **메일 시스템 스타일 단일 3-상태(`□` / `—` / `☑`) 전체 선택·해제 체크박스**, **`winget 지원` / `winget 미지원(수동·웹)` / `패키지·확장` + `미설치만 보기 (N)` 상단 원클릭 필터 칩**, 실시간 검색, 접이식 상세 로그 패널 및 단일 인스턴스 중복 실행 방지(`Mutex`)를 제공합니다.
+  - **설치 마법사(`BootBox_Setup.exe`), 본 프로그램(`BootBox.exe`), 목록 편집 팝업** 어디서든 **`🌐 한국어 ▾` / `🌐 English ▾` 언어 선택 드롭다운**을 열어 원하는 언어(`한국어` / `English`)를 즉시 선택·전환할 수 있으며(**기본값: English**), Setup에서 선택한 언어가 설치 후 본 프로그램까지 자동 연동됩니다.
+  - **2계층(4대 상위 범주 · 9개 하위 범주) 카테고리 내비게이션 & 사이드바 접기·늘리기(`◧` / `190px ~ 380px`)**: 상위 범주 전체 모아보기 및 섹션별 접기(`▾`/`▸`)를 지원하며, **메일 시스템 스타일 단일 3-상태(`□` / `—` / `☑`) 전체 선택·해제 체크박스**, **`winget 지원` / `winget 미지원(수동·웹)` / `패키지·확장` + `미설치만 보기 (N)` 상단 원클릭 필터 칩**, 실시간 검색, 접이식 상세 로그 패널 및 단일 인스턴스 중복 실행 방지(`Mutex`)를 제공합니다.
 - **통합 멀티 설치 엔진 · 스마트 감지 · 작업 중지 대비 4중 안전장치**:
-  - `winget`, `MSYS2 pacman`, `Python pip`, `VS Code 확장`, `로컬 설치파일/공식 다운로드 링크`를 단일 체크박스 UI에서 순서대로 자동 처리합니다.
+  - `winget`, `Visual Studio Installer (setup.exe modify 워크로드 추가)`, `MSYS2 pacman`, `Python pip`, `VS Code 확장`, `로컬 설치파일/공식 다운로드 링크`를 단일 체크박스 UI에서 순서대로 자동 처리합니다.
+  - `vswhere.exe`를 통해 Visual Studio Community의 **C++ 데스크톱 워크로드**와 **Unity 게임 개발 워크로드** 설치 여부를 각각 독립적으로 감지하고, 기존 Visual Studio가 설치되어 있으면 `setup.exe modify`로 누락된 워크로드만 정확히 추가합니다.
   - 창 실행 시 현재 PC의 설치 상태를 자동 스캔하며, 상단 **[미설치만 보기 (N)]** 필터 칩과 마스터 체크박스로 빠진 항목만 한눈에 모아 선택·설치할 수 있습니다.
   - **작업 중지 대비 보호 및 사용자 선택형 이어하기**:
     1. 설치 진행 중 **Windows 절전 모드 자동 진입 방지**(`SetThreadExecutionState`)
@@ -28,36 +29,42 @@ Windows PC 포맷 직후, 별도 런타임이나 사전 환경 설정 없이 실
 
 ---
 
-## 기본 포함 설치 목록 (총 26종)
+## 기본 포함 설치 목록 (4대 상위 범주 · 9개 하위 범주 · 총 32종)
 
-| 카테고리 | 항목 | 설치 방식 |
-| :--- | :--- | :--- |
-| **1. 필수 런타임 · 기본 유틸리티** | Microsoft Visual C++ 통합 런타임 (x64 / x86) | `winget` |
-| | Google Chrome | `winget` |
-| | 반디집 (Bandizip) | `winget` |
-| | 카카오톡 (KakaoTalk) | `winget` |
-| **2. 원격 접속 · 네트워크** | Tailscale *(메인 데스크톱 ORCA / Penpot / SSH 원격 연결)* | `winget` |
-| | Wireshark *(패킷 분석, 실시간 캡처 시 [Npcap](https://npcap.com) 참고)* | `winget` |
-| **3. 핵심 개발 언어 · Git** | Git | `winget` |
-| | Python 3.12 | `winget` |
-| | uv *(초고속 Python 가상환경 · 패키지 매니저)* | `winget` |
-| | Node.js (LTS) | `winget` |
-| **4. C / C++ 컴파일러 · 빌드 도구** | MSYS2 + MinGW-w64 UCRT64 (`gcc`, `g++`, `gdb`, `make` + PATH 등록) | `winget` + `pacman` |
-| | CMake + Ninja | `winget` |
-| | LLVM / Clang (`clang`, `clangd`, `clang-format` + PATH 등록) | `winget` |
-| | Visual Studio Community *(C++ 데스크톱 개발 워크로드 자동 포함)* | `winget` (`--override`) |
-| **5. AI 코딩 IDE · 에디터** | Visual Studio Code | `winget` |
-| | Google Antigravity | `winget` |
-| | Orca (Stably AI) | `winget` |
-| **6. AI 코딩 CLI 도구** | Antigravity CLI (`agy`) | `winget` *(공식 스크립트 폴백)* |
-| | Claude Code CLI (`claude`) | `winget` *(`npm` 폴백)* |
-| | GitHub Copilot CLI (`copilot`) | `winget` *(`npm` 폴백)* |
-| | GitHub CLI (`gh`) | `winget` |
-| **7. 개발 패키지 · 확장 · 전공 툴** | Python 개발 기본 패키지 (`pytest`, `ruff`, `mypy`, `ipython`, `virtualenv`) | `pip` |
-| | Python 엔지니어링·데이터 패키지 (`numpy`, `scipy`, `matplotlib`, `pandas`, `pyserial`, `requests`) | `pip` |
-| | VS Code 필수 확장 7종 (`Remote-SSH`, `C/C++ Extension Pack`, `CMake Tools`, `Python`, `Pylance`, `Claude Code`, `Gemini Code Assist`) | `code --install-extension` |
-| | easyDSP *(MCU 디버깅 툴)* | `installers\` 로컬 실행 / [공식 사이트](https://www.easydsp.com) |
-| | VMware Workstation Pro *(가상머신 · Windows ISO 별도 준비)* | `installers\` 로컬 실행 / [공식 사이트](https://www.vmware.com/products/desktop-hypervisor/workstation-and-fusion) |
+| 상위 범주 | 하위 범주 | 항목 | 설치 방식 |
+| :--- | :--- | :--- | :--- |
+| **시스템 · 인프라** | **필수 런타임 · 유틸리티** | Microsoft Visual C++ 통합 런타임 (x64 / x86) | `winget` |
+| | | Google Chrome | `winget` |
+| | | 반디집 (Bandizip) | `winget` |
+| | | 카카오톡 (KakaoTalk) | `winget` |
+| | **원격 · 네트워크 · 가상화** | Tailscale *(메인 데스크톱 ORCA / Penpot / SSH 원격 연결)* | `winget` |
+| | | Wireshark *(패킷 분석, 실시간 캡처 시 [Npcap](https://npcap.com) 참고)* | `winget` |
+| | | VMware Workstation Pro *(가상머신 · Windows ISO 별도 준비)* | `installers\` 로컬 실행 / [공식 사이트](https://www.vmware.com/products/desktop-hypervisor/workstation-and-fusion) |
+| **언어 · 빌드 환경** | **버전 관리 · 핵심 런타임** | Git | `winget` |
+| | | Git LFS *(Unity 3D/텍스처/오디오 대용량 에셋 관리 + `git lfs install` 자동 초기화)* | `winget` |
+| | | Python 3.12 | `winget` |
+| | | uv *(초고속 Python 가상환경 · 패키지 매니저)* | `winget` |
+| | | Node.js (LTS) | `winget` |
+| | | .NET SDK 8 (LTS) *(C# · Unity 스크립트 분석기 및 빌드 SDK)* | `winget` |
+| | **Python 패키지 번들** | Python 개발 기본 패키지 (`pytest`, `ruff`, `mypy`, `ipython`, `virtualenv`) | `pip` |
+| | | Python 엔지니어링·데이터 패키지 (`numpy`, `scipy`, `matplotlib`, `pandas`, `pyserial`, `requests`) | `pip` |
+| | **C / C++ 컴파일러 · 빌드** | MSYS2 + MinGW-w64 UCRT64 (`gcc`, `g++`, `gdb`, `make` + PATH 등록) | `winget` + `pacman` |
+| | | CMake + Ninja | `winget` |
+| | | LLVM / Clang (`clang`, `clangd`, `clang-format` + PATH 등록) | `winget` |
+| | | Visual Studio Community — C++ 데스크톱 워크로드 (`NativeDesktop`) | `winget` / `vs modify` |
+| **AI 코딩 · 에디터** | **코드 에디터 · AI IDE** | Visual Studio Code | `winget` |
+| | | VS Code 필수 확장 7종 (`Remote-SSH`, `C/C++ Extension Pack`, `CMake Tools`, `Python`, `Pylance`, `Claude Code`, `Gemini Code Assist`) | `code --install-extension` |
+| | | Google Antigravity | `winget` |
+| | | Orca (Stably AI) | `winget` |
+| | **AI 코딩 · Git CLI** | Antigravity CLI (`agy`) | `winget` *(공식 스크립트 폴백)* |
+| | | Claude Code CLI (`claude`) | `winget` *(`npm` 폴백)* |
+| | | GitHub Copilot CLI (`copilot`) | `winget` *(`npm` 폴백)* |
+| | | GitHub CLI (`gh`) | `winget` |
+| **게임 개발 · 전공 툴** | **게임 개발 · Unity** | Unity Hub *(계정·라이선스 인증 및 Unity 6.3 LTS + Universal 3D 템플릿·모듈 관리)* | `winget` |
+| | | Unity 6.3 LTS 에디터 (`6000.3` · Universal 3D / URP 지원) | `winget` |
+| | | Visual Studio Community — Unity 게임 개발 워크로드 (`ManagedGame`, 메인 IDE 플러그인) | `winget` / `vs modify` |
+| | | VS Code Unity 보조 플러그인 팩 (`C#`, `C# Dev Kit`, `Unity for VS Code`) | `code --install-extension` |
+| | **임베디드 · 하드웨어** | easyDSP *(MCU 디버깅 툴)* | `installers\` 로컬 실행 / [공식 사이트](https://www.easydsp.com) |
 
 ---
 
@@ -80,7 +87,7 @@ copilot         # GitHub Copilot CLI 실행 후 /login
 - BootBox 좌측 하단의 **[✎ 목록 편집 · winget 확인]** 버튼을 누르면 **winget 공식 저장소 지원 여부 확인 팝업**이 열립니다.
   - 추가하려는 프로그램 이름을 검색해 **`winget` 지원 여부와 정확한 패키지 ID**를 즉시 조회하고, **[winget용 JSON 복사]** 또는 **[미지원(installers)용 JSON 복사]**로 템플릿을 복사해 `apps.json`에 붙여넣은 뒤 **[↻ 저장한 목록 즉시 반영]**으로 재시작 없이 바로 적용할 수 있습니다.
 - 메인 화면 상단의 **지원 분류 필터(`전체` / `✓ winget 지원` / `⚠ winget 미지원 · 수동/웹` / `패키지 · 확장 자동`)**와 각 카드의 컬러 배지를 통해 전체 항목의 `winget` 지원 여부를 한눈에 분류·관측할 수 있습니다.
-- `defaultChecked` 값을 `true` / `false`로 변경하여 기본 체크 여부를 조절할 수 있습니다.
+- `defaultChecked` 값을 `true` / `false`로 변경하여 기본 체크 여부를 조절할 수 있습니다. 기본 제공 목록은 모두 `false`라서, 프로그램은 아무것도 선택하지 않은 상태로 시작합니다.
 - `winget` 미지원 프로그램(예: `easyDSP`, `VMware Workstation Pro`)의 설치 파일(`.exe` / `.msi`)을 **[installers]** 버튼으로 열리는 폴더에 넣어두면 체크 시 **디지털 서명(Authenticode) 및 SHA-256 해시 확인 팝업**을 거쳐 안전하게 실행합니다.
 
 ---
@@ -126,9 +133,12 @@ bootbox/
 ## 제거 방법
 
 아래 세 가지 방법 중 편한 방식으로 깔끔하게 제거할 수 있습니다(프로그램 파일, 바탕화면/시작 메뉴 바로가기, 레지스트리 등록 정보 일괄 정리):
+
 - `BootBox_Setup.exe`를 실행하고 하단의 **[제거 (Uninstall)]** 버튼 클릭
 - Windows **설정 > 앱 > 설치된 앱**에서 **BootBox** 선택 후 제거
 - 설치 폴더(`C:\Program Files\BootBox`) 내 `Uninstall.exe` 실행
+
+직접 넣은 설치 파일(`installers`), 로그, 편집한 `apps.json`은 기본적으로 남기며, 제거 중에 "모두 삭제"를 선택할 수 있습니다. 편집한 `apps.json`은 다시 설치할 때 `apps.json.bak-날짜`로 백업됩니다.
 
 ---
 

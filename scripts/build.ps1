@@ -54,7 +54,7 @@ Write-Output "[2/4] Compiling Uninstall.exe..."
     "/win32icon:$IconPath" `
     "/win32manifest:$ManifestPath" `
     /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
-    "$SrcDir\Uninstaller.cs"
+    "$SrcDir\Uninstaller.cs" "$SrcDir\UserData.cs"
 if ($LASTEXITCODE -ne 0) { throw "Failed to compile Uninstall.exe" }
 
 # 3. Assemble payload archive
@@ -89,7 +89,7 @@ Write-Output "[4/4] Compiling dist\BootBox_Setup.exe..."
     "/r:$WpfDir\WindowsBase.dll" `
     "/r:$WpfDir\PresentationCore.dll" `
     "/r:$WpfDir\PresentationFramework.dll" `
-    "$SrcDir\Installer.cs"
+    "$SrcDir\Installer.cs" "$SrcDir\UserData.cs"
 if ($LASTEXITCODE -ne 0) { throw "Failed to compile BootBox_Setup.exe" }
 
 $hashObj = Get-FileHash -Path $SetupExe -Algorithm SHA256
@@ -109,8 +109,18 @@ if ($RunTests) {
     if ($p2.ExitCode -ne 0) { throw "BootBox.exe --selftest failed with code $($p2.ExitCode)" }
     Write-Output ([System.IO.File]::ReadAllText($stOut, [System.Text.Encoding]::UTF8))
 
+    # 사용자 파일 보존 검증: 편집한 목록은 재설치 때 백업되고, 넣어 둔 파일은 제거 후에도 남아야 한다
+    $marker = Join-Path $verifyDir "installers\user-marker.txt"
+    Set-Content -Path $marker -Value "keep"
+    Add-Content -Path (Join-Path $verifyDir "apps.json") -Value " "
+    $p4 = Start-Process -FilePath $SetupExe -ArgumentList "--test-install `"$verifyDir`"" -Wait -PassThru
+    if ($p4.ExitCode -ne 0) { throw "Reinstall failed with code $($p4.ExitCode)" }
+    if (@(Get-ChildItem $verifyDir -Filter "apps.json.bak-*").Count -ne 1) { throw "Edited apps.json was not backed up" }
+
     $p3 = Start-Process -FilePath $SetupExe -ArgumentList "--test-uninstall `"$verifyDir`"" -Wait -PassThru
     if ($p3.ExitCode -ne 0) { throw "Installer --test-uninstall failed with code $($p3.ExitCode)" }
-    if (Test-Path $verifyDir) { throw "Uninstall verification failed: directory still exists ($verifyDir)" }
-    Write-Output "UNINSTALL_TEST_OK: Verified clean removal of $verifyDir"
+    if (Test-Path (Join-Path $verifyDir "BootBox.exe")) { throw "Uninstall verification failed: BootBox.exe still exists" }
+    if (-not (Test-Path $marker)) { throw "Uninstall verification failed: user installer file was deleted" }
+    Remove-Item -Path $verifyDir -Recurse -Force
+    Write-Output "UNINSTALL_TEST_OK: Program files removed, user files kept"
 }

@@ -69,7 +69,7 @@ namespace BootBox
             }
             catch { }
 
-            IsEn = !CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("ko", StringComparison.OrdinalIgnoreCase);
+            IsEn = true; // 저장된 언어 설정이 없으면 기본값은 영어
             ApplyThreadCulture();
         }
 
@@ -286,6 +286,8 @@ namespace BootBox
     public class AppItem
     {
         [DataMember(Name = "id")] public string Id;
+        [DataMember(Name = "group")] public string Group;
+        [DataMember(Name = "groupEn")] public string GroupEn;
         [DataMember(Name = "category")] public string Category;
         [DataMember(Name = "categoryEn")] public string CategoryEn;
         [DataMember(Name = "name")] public string Name;
@@ -295,6 +297,7 @@ namespace BootBox
         [DataMember(Name = "defaultChecked")] public bool DefaultChecked;
         [DataMember(Name = "type")] public string Type;
         [DataMember(Name = "wingetIds")] public string[] WingetIds;
+        [DataMember(Name = "vsWorkload")] public string VsWorkload;
         [DataMember(Name = "overrideArgs")] public string OverrideArgs;
         [DataMember(Name = "fallbackAction")] public string FallbackAction;
         [DataMember(Name = "fallbackScript")] public string FallbackScript;
@@ -341,6 +344,24 @@ namespace BootBox
             {
                 if (AppLang.IsEn && !string.IsNullOrWhiteSpace(Item.DescriptionEn)) return Item.DescriptionEn;
                 return Item.Description ?? "";
+            }
+        }
+
+        public string Group
+        {
+            get { return string.IsNullOrWhiteSpace(Item.Group) ? "기타 사용자 항목" : Item.Group; }
+        }
+
+        public string DisplayGroup
+        {
+            get
+            {
+                if (AppLang.IsEn)
+                {
+                    if (!string.IsNullOrWhiteSpace(Item.GroupEn)) return Item.GroupEn;
+                    return string.IsNullOrWhiteSpace(Item.Group) ? "Custom Items" : Item.Group;
+                }
+                return Group;
             }
         }
 
@@ -422,6 +443,7 @@ namespace BootBox
             StatusText = AppLang.T(_statusKo, _statusEn);
             OnPropertyChanged("Name");
             OnPropertyChanged("Description");
+            OnPropertyChanged("DisplayGroup");
             OnPropertyChanged("DisplayCategory");
             OnPropertyChanged("TypeBadge");
             OnPropertyChanged("BadgeTooltip");
@@ -542,6 +564,10 @@ namespace BootBox
     {
         public event PropertyChangedEventHandler PropertyChanged;
         public string Key { get; set; }
+        public string GroupKey { get; set; }
+        public string ToggleTag { get { return "TOGGLE::" + (GroupKey ?? ""); } }
+        public bool IsGroupHeader { get; set; }
+        public bool IsSubCategory { get; set; }
         public string LabelKo { get; set; }
         public string LabelEn { get; set; }
         public string Label { get { return (AppLang.IsEn && !string.IsNullOrWhiteSpace(LabelEn)) ? LabelEn : LabelKo; } }
@@ -549,8 +575,38 @@ namespace BootBox
 
         public void RefreshLabel()
         {
-            PropertyChangedEventHandler h = PropertyChanged;
-            if (h != null) h(this, new PropertyChangedEventArgs("Label"));
+            OnProp("Label");
+        }
+
+        private bool _isExpanded = true;
+        public bool IsExpanded
+        {
+            get { return _isExpanded; }
+            set
+            {
+                if (_isExpanded != value)
+                {
+                    _isExpanded = value;
+                    OnProp("IsExpanded");
+                    OnProp("ChevronText");
+                }
+            }
+        }
+
+        public string ChevronText { get { return _isExpanded ? "▾" : "▸"; } }
+
+        private Visibility _rowVisibility = Visibility.Visible;
+        public Visibility RowVisibility
+        {
+            get { return _rowVisibility; }
+            set
+            {
+                if (_rowVisibility != value)
+                {
+                    _rowVisibility = value;
+                    OnProp("RowVisibility");
+                }
+            }
         }
 
         private bool _isSelected;
@@ -562,10 +618,15 @@ namespace BootBox
                 if (_isSelected != value)
                 {
                     _isSelected = value;
-                    PropertyChangedEventHandler h = PropertyChanged;
-                    if (h != null) h(this, new PropertyChangedEventArgs("IsSelected"));
+                    OnProp("IsSelected");
                 }
             }
+        }
+
+        private void OnProp(string name)
+        {
+            PropertyChangedEventHandler h = PropertyChanged;
+            if (h != null) h(this, new PropertyChangedEventArgs(name));
         }
     }
 
@@ -724,7 +785,7 @@ namespace BootBox
             FileAttributes attr = File.GetAttributes(path);
             if ((attr & FileAttributes.ReparsePoint) != 0)
             {
-                throw new InvalidOperationException("보안 오류: 심볼릭 링크 또는 정션(ReparsePoint) 경로는 허용되지 않습니다: " + path);
+                throw new InvalidOperationException(AppLang.T("보안 오류: 심볼릭 링크 또는 정션(ReparsePoint) 경로는 허용되지 않습니다: ", "Security error: symbolic link or junction (ReparsePoint) paths are not allowed: ") + path);
             }
         }
 
@@ -1090,7 +1151,7 @@ namespace BootBox
         public static void InspectFile(string filePath, out bool isSignedAndValid, out string summary)
         {
             isSignedAndValid = false;
-            summary = "미서명 또는 서명 확인 불가 (출처 직접 확인 필요)";
+            summary = AppLang.T("미서명 또는 서명 확인 불가 (출처 직접 확인 필요)", "Unsigned or unverifiable signature (check the source yourself)");
             if (string.IsNullOrWhiteSpace(filePath) || !File.Exists(filePath)) return;
 
             WINTRUST_FILE_INFO fileInfo = new WINTRUST_FILE_INFO();
@@ -1122,7 +1183,7 @@ namespace BootBox
                 if (status == 0)
                 {
                     isSignedAndValid = true;
-                    string publisher = "신뢰된 게시자";
+                    string publisher = AppLang.T("신뢰된 게시자", "Trusted publisher");
                     try
                     {
                         X509Certificate rawCert = X509Certificate.CreateFromSignedFile(filePath);
@@ -1131,13 +1192,13 @@ namespace BootBox
                         if (!string.IsNullOrWhiteSpace(simple)) publisher = simple.Trim();
                     }
                     catch { }
-                    summary = "유효한 디지털 서명 확인됨 (" + publisher + ")";
+                    summary = AppLang.T("유효한 디지털 서명 확인됨 (", "Valid digital signature (") + publisher + ")";
                 }
             }
             catch
             {
                 isSignedAndValid = false;
-                summary = "서명 확인 중 오류 (미서명으로 간주)";
+                summary = AppLang.T("서명 확인 중 오류 (미서명으로 간주)", "Signature check failed (treated as unsigned)");
             }
             finally
             {
@@ -1245,6 +1306,7 @@ namespace BootBox
         private readonly List<AppCardModel> _allCards = new List<AppCardModel>();
         private readonly ObservableCollection<AppCardModel> _visibleCards = new ObservableCollection<AppCardModel>();
         private readonly ObservableCollection<CategoryNavItem> _categories = new ObservableCollection<CategoryNavItem>();
+        private readonly HashSet<string> _collapsedGroups = new HashSet<string>(StringComparer.Ordinal);
 
         private string _selectedCategoryKey = "__ALL__";
         private string _supportFilter = "ALL";
@@ -1519,7 +1581,7 @@ namespace BootBox
                     VerticalAlignment='Center'>
               <Grid>
                 <Path x:Name='chkMark'
-                      Data='M 4,10 L 8,14 L 15,6'
+                      Data='M 3,8.5 L 7,12.5 L 14,4.5'
                       Stroke='#171717'
                       StrokeThickness='2.3'
                       StrokeStartLineCap='Round'
@@ -1527,7 +1589,7 @@ namespace BootBox
                       StrokeLineJoin='Round'
                       Visibility='Collapsed'/>
                 <Path x:Name='indetMark'
-                      Data='M 4.5,10 L 14.5,10'
+                      Data='M 3.5,8.5 L 13.5,8.5'
                       Stroke='#171717'
                       StrokeThickness='2.4'
                       StrokeStartLineCap='Round'
@@ -1591,7 +1653,7 @@ namespace BootBox
                         VerticalAlignment='Center'
                         Margin='0,0,14,0'>
                   <Path x:Name='chkMark'
-                        Data='M 4,10 L 8,14 L 15,6'
+                        Data='M 3,8.5 L 7,12.5 L 14,4.5'
                         Stroke='#171717'
                         StrokeThickness='2.3'
                         StrokeStartLineCap='Round'
@@ -1690,43 +1752,123 @@ namespace BootBox
           <Button x:Name='BtnCollapseSidebar' Grid.Column='2' Style='{StaticResource SubtleBtn}' Content='◧' FontSize='13' Padding='8,4' VerticalAlignment='Center'/>
         </Grid>
 
-        <!-- Category Navigation (ORCA #3C3C3C Selected Item) -->
+        <!-- 2-Level Category Navigation (Parent Group + Subcategory, ORCA #3C3C3C Selected Item) -->
         <ScrollViewer Grid.Row='1' VerticalScrollBarVisibility='Auto'>
           <StackPanel>
             <TextBlock x:Name='LblCatHeader' Text='카테고리' FontSize='11' FontWeight='SemiBold' Foreground='#8E8E8E' Margin='8,0,0,8'/>
             <ItemsControl x:Name='NavList'>
               <ItemsControl.ItemTemplate>
                 <DataTemplate>
-                  <Button Tag='{Binding Key}' Click='OnCategoryClick' Cursor='Hand' Margin='0,0,0,3'>
-                    <Button.Template>
-                      <ControlTemplate TargetType='Button'>
-                        <Border x:Name='navBd' Background='Transparent' CornerRadius='7' Padding='10,7'>
-                          <Grid>
-                            <Grid.ColumnDefinitions>
-                              <ColumnDefinition Width='*'/>
-                              <ColumnDefinition Width='Auto'/>
-                            </Grid.ColumnDefinitions>
-                            <TextBlock x:Name='navTxt' Text='{Binding Label}' FontSize='12.5' Foreground='#B0B0B0' VerticalAlignment='Center' TextTrimming='CharacterEllipsis'/>
-                            <Border x:Name='cntBd' Grid.Column='1' Background='#343434' CornerRadius='9' Padding='7,1' Margin='6,0,0,0' VerticalAlignment='Center'>
-                              <TextBlock x:Name='cntTxt' Text='{Binding Count}' FontSize='10.8' FontWeight='SemiBold' Foreground='#8E8E8E'/>
-                            </Border>
-                          </Grid>
-                        </Border>
-                        <ControlTemplate.Triggers>
-                          <DataTrigger Binding='{Binding IsSelected}' Value='True'>
-                            <Setter TargetName='navBd' Property='Background' Value='#3C3C3C'/>
-                            <Setter TargetName='navTxt' Property='Foreground' Value='#F5F5F5'/>
-                            <Setter TargetName='navTxt' Property='FontWeight' Value='SemiBold'/>
-                            <Setter TargetName='cntBd' Property='Background' Value='#E5E5E5'/>
-                            <Setter TargetName='cntTxt' Property='Foreground' Value='#171717'/>
-                          </DataTrigger>
-                          <Trigger Property='IsMouseOver' Value='True'>
-                            <Setter TargetName='navBd' Property='Background' Value='#353535'/>
-                          </Trigger>
-                        </ControlTemplate.Triggers>
-                      </ControlTemplate>
-                    </Button.Template>
-                  </Button>
+                  <Grid Visibility='{Binding RowVisibility}'>
+                    <!-- Standard Row: All Items or Indented Subcategory -->
+                    <Button x:Name='StandardNavRow' Tag='{Binding Key}' Click='OnCategoryClick' Cursor='Hand' Margin='0,0,0,2'>
+                      <Button.Template>
+                        <ControlTemplate TargetType='Button'>
+                          <Border x:Name='navBd' Background='Transparent' CornerRadius='7' Padding='10,6'>
+                            <Grid>
+                              <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width='Auto'/>
+                                <ColumnDefinition Width='*'/>
+                                <ColumnDefinition Width='Auto'/>
+                              </Grid.ColumnDefinitions>
+                              <Border x:Name='subMarker' Grid.Column='0' Width='2.5' Height='13' CornerRadius='1.2' Background='#4B4E58' Margin='2,0,8,0' Visibility='Collapsed' VerticalAlignment='Center'/>
+                              <TextBlock x:Name='navTxt' Grid.Column='1' Text='{Binding Label}' FontSize='12.3' Foreground='#B4B7C0' VerticalAlignment='Center' TextTrimming='CharacterEllipsis'/>
+                              <Border x:Name='cntBd' Grid.Column='2' Background='#343434' CornerRadius='9' Padding='7,1' Margin='6,0,0,0' VerticalAlignment='Center'>
+                                <TextBlock x:Name='cntTxt' Text='{Binding Count}' FontSize='10.6' FontWeight='SemiBold' Foreground='#8E8E8E'/>
+                              </Border>
+                            </Grid>
+                          </Border>
+                          <ControlTemplate.Triggers>
+                            <DataTrigger Binding='{Binding IsSubCategory}' Value='True'>
+                              <Setter TargetName='subMarker' Property='Visibility' Value='Visible'/>
+                              <Setter TargetName='navBd' Property='Padding' Value='10,5.5'/>
+                            </DataTrigger>
+                            <DataTrigger Binding='{Binding IsSelected}' Value='True'>
+                              <Setter TargetName='navBd' Property='Background' Value='#3C3C3C'/>
+                              <Setter TargetName='navTxt' Property='Foreground' Value='#F5F5F5'/>
+                              <Setter TargetName='navTxt' Property='FontWeight' Value='SemiBold'/>
+                              <Setter TargetName='subMarker' Property='Background' Value='#E5E5E5'/>
+                              <Setter TargetName='cntBd' Property='Background' Value='#E5E5E5'/>
+                              <Setter TargetName='cntTxt' Property='Foreground' Value='#171717'/>
+                            </DataTrigger>
+                            <Trigger Property='IsMouseOver' Value='True'>
+                              <Setter TargetName='navBd' Property='Background' Value='#353535'/>
+                            </Trigger>
+                          </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                      </Button.Template>
+                    </Button>
+
+                    <!-- Collapsible Parent Group Header Row -->
+                    <Border x:Name='GroupHeaderRow' Visibility='Collapsed' Background='Transparent' CornerRadius='7' Margin='0,9,0,2' Padding='2,2'>
+                      <Grid>
+                        <Grid.ColumnDefinitions>
+                          <ColumnDefinition Width='Auto'/>
+                          <ColumnDefinition Width='*'/>
+                        </Grid.ColumnDefinitions>
+                        <Button Grid.Column='0' Tag='{Binding ToggleTag}' Click='OnCategoryClick' Cursor='Hand' Width='22' Height='24' VerticalAlignment='Center'>
+                          <Button.Template>
+                            <ControlTemplate TargetType='Button'>
+                              <Border x:Name='chevBd' Background='Transparent' CornerRadius='5'>
+                                <TextBlock x:Name='chevTxt' Text='{Binding ChevronText}' FontSize='11' FontWeight='Bold' Foreground='#9296A2' HorizontalAlignment='Center' VerticalAlignment='Center'/>
+                              </Border>
+                              <ControlTemplate.Triggers>
+                                <Trigger Property='IsMouseOver' Value='True'>
+                                  <Setter TargetName='chevBd' Property='Background' Value='#383838'/>
+                                  <Setter TargetName='chevTxt' Property='Foreground' Value='#F2F2F2'/>
+                                </Trigger>
+                              </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                          </Button.Template>
+                        </Button>
+                        <Button Grid.Column='1' Tag='{Binding Key}' Click='OnCategoryClick' Cursor='Hand'>
+                          <Button.Template>
+                            <ControlTemplate TargetType='Button'>
+                              <Border x:Name='grpBtnBd' Background='Transparent' CornerRadius='6' Padding='4,4,8,4'>
+                                <Grid>
+                                  <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width='*'/>
+                                    <ColumnDefinition Width='Auto'/>
+                                  </Grid.ColumnDefinitions>
+                                  <TextBlock x:Name='grpTxt' Grid.Column='0' Text='{Binding Label}' FontSize='11.6' FontWeight='Bold' Foreground='#9DA1AE' VerticalAlignment='Center' TextTrimming='CharacterEllipsis'/>
+                                  <Border x:Name='grpCntBd' Grid.Column='1' Background='#323232' CornerRadius='8' Padding='6,0.5' Margin='6,0,0,0' VerticalAlignment='Center'>
+                                    <TextBlock x:Name='grpCntTxt' Text='{Binding Count}' FontSize='10.3' FontWeight='SemiBold' Foreground='#888C98'/>
+                                  </Border>
+                                </Grid>
+                              </Border>
+                              <ControlTemplate.Triggers>
+                                <DataTrigger Binding='{Binding IsSelected}' Value='True'>
+                                  <Setter TargetName='grpTxt' Property='Foreground' Value='#F5F5F5'/>
+                                  <Setter TargetName='grpCntBd' Property='Background' Value='#E5E5E5'/>
+                                  <Setter TargetName='grpCntTxt' Property='Foreground' Value='#171717'/>
+                                </DataTrigger>
+                                <Trigger Property='IsMouseOver' Value='True'>
+                                  <Setter TargetName='grpBtnBd' Property='Background' Value='#353535'/>
+                                  <Setter TargetName='grpTxt' Property='Foreground' Value='#EAEAEA'/>
+                                </Trigger>
+                              </ControlTemplate.Triggers>
+                            </ControlTemplate>
+                          </Button.Template>
+                        </Button>
+                      </Grid>
+                    </Border>
+                  </Grid>
+                  <DataTemplate.Triggers>
+                    <DataTrigger Binding='{Binding IsGroupHeader}' Value='True'>
+                      <Setter TargetName='StandardNavRow' Property='Visibility' Value='Collapsed'/>
+                      <Setter TargetName='GroupHeaderRow' Property='Visibility' Value='Visible'/>
+                    </DataTrigger>
+                    <DataTrigger Binding='{Binding IsSubCategory}' Value='True'>
+                      <Setter TargetName='StandardNavRow' Property='Margin' Value='10,0,0,2'/>
+                    </DataTrigger>
+                    <MultiDataTrigger>
+                      <MultiDataTrigger.Conditions>
+                        <Condition Binding='{Binding IsGroupHeader}' Value='True'/>
+                        <Condition Binding='{Binding IsSelected}' Value='True'/>
+                      </MultiDataTrigger.Conditions>
+                      <Setter TargetName='GroupHeaderRow' Property='Background' Value='#3C3C3C'/>
+                    </MultiDataTrigger>
+                  </DataTemplate.Triggers>
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
@@ -1791,7 +1933,7 @@ namespace BootBox
             </Grid>
           </Border>
 
-          <Button x:Name='BtnLangMain' Grid.Column='2' Style='{StaticResource SubtleBtn}' Content='🌐 한국어 ▾' Height='36' Padding='12,0' FontSize='12' Margin='10,0,0,0' VerticalAlignment='Center'/>
+          <Button x:Name='BtnLangMain' Grid.Column='2' Style='{StaticResource SubtleBtn}' Content='🌐 English ▾' Height='36' Padding='12,0' FontSize='12' Margin='10,0,0,0' VerticalAlignment='Center'/>
         </Grid>
       </Border>
 
@@ -2076,19 +2218,19 @@ namespace BootBox
             _navList.ItemsSource = _categories;
             _cardList.ItemsSource = _visibleCards;
 
-            // Routed Click handler on sidebar category container
+            // Routed Click handler on sidebar 2-level category container
             _navList.AddHandler(Button.ClickEvent, new RoutedEventHandler(delegate(object s, RoutedEventArgs e)
             {
-                Button b = e.OriginalSource as Button;
+                Button b = (e.OriginalSource as Button) ?? (e.Source as Button);
                 if (b == null) return;
                 string key = b.Tag as string;
                 if (string.IsNullOrEmpty(key)) return;
-                _selectedCategoryKey = key;
-                foreach (CategoryNavItem nav in _categories)
+                if (key.StartsWith("TOGGLE::", StringComparison.Ordinal))
                 {
-                    nav.IsSelected = (nav.Key == key);
+                    ToggleCategoryGroupExpanded(key.Substring(8));
+                    return;
                 }
-                ApplyFilter();
+                SelectCategoryKey(key);
             }));
 
             _txtSearch.TextChanged += delegate
@@ -2621,7 +2763,7 @@ namespace BootBox
         {
             if (!File.Exists(jsonPath))
             {
-                throw new FileNotFoundException("apps.json 설정 파일을 찾을 수 없습니다: " + jsonPath);
+                throw new FileNotFoundException(AppLang.T("apps.json 설정 파일을 찾을 수 없습니다: ", "apps.json configuration file not found: ") + jsonPath);
             }
             SecurityValidator.EnsureNotReparsePoint(jsonPath);
             byte[] bytes = File.ReadAllBytes(jsonPath);
@@ -2645,43 +2787,45 @@ namespace BootBox
 
         private static void ValidateSingleAppItemSecurity(AppItem it)
         {
-            if (it == null) throw new InvalidOperationException("빈 항목(null)이 포함되어 있습니다.");
+            if (it == null) throw new InvalidOperationException(AppLang.T("빈 항목(null)이 포함되어 있습니다.", "The list contains an empty (null) item."));
             if (it.WingetIds != null)
             {
                 foreach (string id in it.WingetIds)
                 {
                     if (!SecurityValidator.IsSafePackageId(id))
-                        throw new InvalidOperationException("허용되지 않는 wingetIds 형식입니다: " + id);
+                        throw new InvalidOperationException(AppLang.T("허용되지 않는 wingetIds 형식입니다: ", "Invalid wingetIds format: ") + id);
                 }
             }
             if (!SecurityValidator.IsSafeOverrideArgs(it.OverrideArgs))
-                throw new InvalidOperationException("허용되지 않는 overrideArgs 형식입니다: " + (it.Id ?? it.Name));
+                throw new InvalidOperationException(AppLang.T("허용되지 않는 overrideArgs 형식입니다: ", "Invalid overrideArgs format: ") + (it.Id ?? it.Name));
+            if (!string.IsNullOrEmpty(it.VsWorkload) && !SecurityValidator.IsSafePackageId(it.VsWorkload))
+                throw new InvalidOperationException(AppLang.T("허용되지 않는 vsWorkload 형식입니다: ", "Invalid vsWorkload format: ") + it.VsWorkload);
             if (!string.IsNullOrEmpty(it.FallbackNpmPackage) && !SecurityValidator.IsSafePackageId(it.FallbackNpmPackage))
-                throw new InvalidOperationException("허용되지 않는 fallbackNpmPackage 형식입니다: " + it.FallbackNpmPackage);
+                throw new InvalidOperationException(AppLang.T("허용되지 않는 fallbackNpmPackage 형식입니다: ", "Invalid fallbackNpmPackage format: ") + it.FallbackNpmPackage);
             if (it.PacmanPackages != null)
             {
                 foreach (string p in it.PacmanPackages)
-                    if (!SecurityValidator.IsSafePackageId(p)) throw new InvalidOperationException("허용되지 않는 pacman 패키지명입니다: " + p);
+                    if (!SecurityValidator.IsSafePackageId(p)) throw new InvalidOperationException(AppLang.T("허용되지 않는 pacman 패키지명입니다: ", "Invalid pacman package name: ") + p);
             }
             if (it.PipPackages != null)
             {
                 foreach (string p in it.PipPackages)
-                    if (!SecurityValidator.IsSafePackageId(p)) throw new InvalidOperationException("허용되지 않는 pip 패키지명입니다: " + p);
+                    if (!SecurityValidator.IsSafePackageId(p)) throw new InvalidOperationException(AppLang.T("허용되지 않는 pip 패키지명입니다: ", "Invalid pip package name: ") + p);
             }
             if (it.Extensions != null)
             {
                 foreach (string x in it.Extensions)
-                    if (!SecurityValidator.IsSafePackageId(x)) throw new InvalidOperationException("허용되지 않는 VS Code 확장 ID입니다: " + x);
+                    if (!SecurityValidator.IsSafePackageId(x)) throw new InvalidOperationException(AppLang.T("허용되지 않는 VS Code 확장 ID입니다: ", "Invalid VS Code extension ID: ") + x);
             }
             if (!string.IsNullOrEmpty(it.Url))
             {
                 string norm;
                 if (!SecurityValidator.IsSafeHttpsUrl(it.Url, out norm))
-                    throw new InvalidOperationException("HTTPS 공식 URL만 허용됩니다: " + it.Url);
+                    throw new InvalidOperationException(AppLang.T("HTTPS 공식 URL만 허용됩니다: ", "Only official HTTPS URLs are allowed: ") + it.Url);
             }
             if (!string.IsNullOrEmpty(it.FilePattern) && !SecurityValidator.IsSafeFilePattern(it.FilePattern))
             {
-                throw new InvalidOperationException("허용되지 않는 filePattern 형식입니다: " + it.FilePattern);
+                throw new InvalidOperationException(AppLang.T("허용되지 않는 filePattern 형식입니다: ", "Invalid filePattern format: ") + it.FilePattern);
             }
             if (!string.IsNullOrWhiteSpace(it.DetectRegistryPattern))
             {
@@ -2702,45 +2846,145 @@ namespace BootBox
             }
         }
 
+        public void SelectCategoryKey(string key)
+        {
+            if (string.IsNullOrEmpty(key)) key = "__ALL__";
+            _selectedCategoryKey = key;
+            foreach (CategoryNavItem nav in _categories)
+            {
+                nav.IsSelected = (nav.Key == key);
+            }
+            ApplyFilter();
+        }
+
+        public void ToggleCategoryGroupExpanded(string groupKey)
+        {
+            if (string.IsNullOrEmpty(groupKey)) return;
+            bool nowCollapsed;
+            if (_collapsedGroups.Contains(groupKey))
+            {
+                _collapsedGroups.Remove(groupKey);
+                nowCollapsed = false;
+            }
+            else
+            {
+                _collapsedGroups.Add(groupKey);
+                nowCollapsed = true;
+            }
+
+            foreach (CategoryNavItem nav in _categories)
+            {
+                if (nav.GroupKey == groupKey)
+                {
+                    if (nav.IsGroupHeader)
+                    {
+                        nav.IsExpanded = !nowCollapsed;
+                    }
+                    else if (nav.IsSubCategory)
+                    {
+                        nav.RowVisibility = nowCollapsed ? Visibility.Collapsed : Visibility.Visible;
+                    }
+                }
+            }
+        }
+
         private void BuildCategories()
         {
             _categories.Clear();
+
+            List<string> groupOrder = new List<string>();
+            Dictionary<string, int> groupCounts = new Dictionary<string, int>();
+            Dictionary<string, string> groupEnLabels = new Dictionary<string, string>();
+            Dictionary<string, List<string>> groupSubOrders = new Dictionary<string, List<string>>();
+            Dictionary<string, int> subCounts = new Dictionary<string, int>();
+            Dictionary<string, string> subEnLabels = new Dictionary<string, string>();
+
+            foreach (AppCardModel card in _allCards)
+            {
+                string grp = card.Group;
+                string cat = card.Category;
+
+                if (!groupCounts.ContainsKey(grp))
+                {
+                    groupCounts[grp] = 0;
+                    groupOrder.Add(grp);
+                    string rawGrpEn = !string.IsNullOrWhiteSpace(card.Item.GroupEn)
+                        ? card.Item.GroupEn
+                        : (string.IsNullOrWhiteSpace(card.Item.Group) ? "Custom Items" : grp);
+                    groupEnLabels[grp] = Regex.Replace(rawGrpEn, @"^\d+\.\s*", "");
+                    groupSubOrders[grp] = new List<string>();
+                }
+                groupCounts[grp]++;
+
+                string pairKey = grp + "\u001F" + cat;
+                if (!subCounts.ContainsKey(pairKey))
+                {
+                    subCounts[pairKey] = 0;
+                    groupSubOrders[grp].Add(cat);
+                    string rawCatEn = !string.IsNullOrWhiteSpace(card.Item.CategoryEn) ? card.Item.CategoryEn : cat;
+                    subEnLabels[pairKey] = Regex.Replace(rawCatEn, @"^\d+\.\s*", "");
+                }
+                subCounts[pairKey]++;
+            }
+
             _categories.Add(new CategoryNavItem
             {
                 Key = "__ALL__",
+                GroupKey = "",
+                IsGroupHeader = false,
+                IsSubCategory = false,
                 LabelKo = "전체 보기",
                 LabelEn = "All Items",
                 Count = _allCards.Count,
                 IsSelected = (_selectedCategoryKey == "__ALL__")
             });
 
-            Dictionary<string, int> counts = new Dictionary<string, int>();
-            Dictionary<string, string> enLabels = new Dictionary<string, string>();
-            List<string> order = new List<string>();
-            foreach (AppCardModel card in _allCards)
-            {
-                string cat = card.Category;
-                if (!counts.ContainsKey(cat))
-                {
-                    counts[cat] = 0;
-                    order.Add(cat);
-                    string rawEn = !string.IsNullOrWhiteSpace(card.Item.CategoryEn) ? card.Item.CategoryEn : cat;
-                    enLabels[cat] = Regex.Replace(rawEn, @"^\d+\.\s*", "");
-                }
-                counts[cat]++;
-            }
+            bool selectionFound = (_selectedCategoryKey == "__ALL__");
 
-            foreach (string cat in order)
+            foreach (string grp in groupOrder)
             {
-                string shortKo = Regex.Replace(cat, @"^\d+\.\s*", "");
+                string grpNavKey = "GRP::" + grp;
+                bool isCollapsed = _collapsedGroups.Contains(grp);
+                if (_selectedCategoryKey == grpNavKey) selectionFound = true;
+
                 _categories.Add(new CategoryNavItem
                 {
-                    Key = cat,
-                    LabelKo = shortKo,
-                    LabelEn = enLabels[cat],
-                    Count = counts[cat],
-                    IsSelected = (_selectedCategoryKey == cat)
+                    Key = grpNavKey,
+                    GroupKey = grp,
+                    IsGroupHeader = true,
+                    IsSubCategory = false,
+                    IsExpanded = !isCollapsed,
+                    LabelKo = Regex.Replace(grp, @"^\d+\.\s*", ""),
+                    LabelEn = groupEnLabels[grp],
+                    Count = groupCounts[grp],
+                    IsSelected = (_selectedCategoryKey == grpNavKey)
                 });
+
+                foreach (string cat in groupSubOrders[grp])
+                {
+                    string pairKey = grp + "\u001F" + cat;
+                    string catNavKey = "CAT::" + cat;
+                    if (_selectedCategoryKey == catNavKey) selectionFound = true;
+
+                    _categories.Add(new CategoryNavItem
+                    {
+                        Key = catNavKey,
+                        GroupKey = grp,
+                        IsGroupHeader = false,
+                        IsSubCategory = true,
+                        RowVisibility = isCollapsed ? Visibility.Collapsed : Visibility.Visible,
+                        LabelKo = Regex.Replace(cat, @"^\d+\.\s*", ""),
+                        LabelEn = subEnLabels[pairKey],
+                        Count = subCounts[pairKey],
+                        IsSelected = (_selectedCategoryKey == catNavKey)
+                    });
+                }
+            }
+
+            if (!selectionFound && _categories.Count > 0)
+            {
+                _selectedCategoryKey = "__ALL__";
+                _categories[0].IsSelected = true;
             }
         }
 
@@ -2772,15 +3016,27 @@ namespace BootBox
 
             foreach (AppCardModel card in _allCards)
             {
-                if (_selectedCategoryKey != "__ALL__" && card.Category != _selectedCategoryKey)
+                if (_selectedCategoryKey != "__ALL__")
                 {
-                    continue;
+                    if (_selectedCategoryKey.StartsWith("GRP::", StringComparison.Ordinal))
+                    {
+                        if (card.Group != _selectedCategoryKey.Substring(5)) continue;
+                    }
+                    else if (_selectedCategoryKey.StartsWith("CAT::", StringComparison.Ordinal))
+                    {
+                        if (card.Category != _selectedCategoryKey.Substring(5)) continue;
+                    }
+                    else if (card.Category != _selectedCategoryKey)
+                    {
+                        continue;
+                    }
                 }
                 if (!string.IsNullOrEmpty(q))
                 {
                     bool hit = card.Name.ToLowerInvariant().Contains(q)
                         || card.Description.ToLowerInvariant().Contains(q)
                         || card.TypeBadge.ToLowerInvariant().Contains(q)
+                        || card.DisplayGroup.ToLowerInvariant().Contains(q)
                         || card.DisplayCategory.ToLowerInvariant().Contains(q)
                         || (card.Item.Name ?? "").ToLowerInvariant().Contains(q);
                     if (!hit) continue;
@@ -3130,18 +3386,162 @@ namespace BootBox
             return list;
         }
 
+        private static string ResolveVsWhereExe()
+        {
+            string pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+            if (string.IsNullOrWhiteSpace(pf86)) pf86 = Environment.ExpandEnvironmentVariables("%ProgramFiles(x86)%");
+            string p = Path.Combine(pf86, "Microsoft Visual Studio\\Installer\\vswhere.exe");
+            return File.Exists(p) ? p : null;
+        }
+
+        private static string ResolveVsSetupExe()
+        {
+            string pf86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
+            if (string.IsNullOrWhiteSpace(pf86)) pf86 = Environment.ExpandEnvironmentVariables("%ProgramFiles(x86)%");
+            string p = Path.Combine(pf86, "Microsoft Visual Studio\\Installer\\setup.exe");
+            return File.Exists(p) ? p : null;
+        }
+
+        private static string QueryVsWhereInstallationPath(string requiredWorkload)
+        {
+            string vsWhere = ResolveVsWhereExe();
+            if (vsWhere == null) return null;
+            if (!string.IsNullOrWhiteSpace(requiredWorkload) && !SecurityValidator.IsSafePackageId(requiredWorkload))
+            {
+                return null;
+            }
+
+            try
+            {
+                StringBuilder args = new StringBuilder();
+                args.Append("-products Microsoft.VisualStudio.Product.Community Microsoft.VisualStudio.Product.Professional Microsoft.VisualStudio.Product.Enterprise ");
+                if (!string.IsNullOrWhiteSpace(requiredWorkload))
+                {
+                    args.Append("-requires ").Append(requiredWorkload).Append(' ');
+                }
+                args.Append("-latest -property installationPath");
+
+                ProcessStartInfo psi = new ProcessStartInfo();
+                psi.FileName = vsWhere;
+                psi.Arguments = args.ToString();
+                psi.WorkingDirectory = Environment.SystemDirectory;
+                psi.UseShellExecute = false;
+                psi.EnvironmentVariables["NoDefaultCurrentDirectoryInExePath"] = "1";
+                psi.RedirectStandardOutput = true;
+                psi.RedirectStandardError = true;
+                psi.CreateNoWindow = true;
+                psi.StandardOutputEncoding = Encoding.UTF8;
+
+                using (Process proc = Process.Start(psi))
+                {
+                    if (proc == null) return null;
+                    string output = proc.StandardOutput.ReadToEnd();
+                    if (!proc.WaitForExit(5000))
+                    {
+                        try { proc.Kill(); } catch { }
+                        return null;
+                    }
+                    string trimmed = (output ?? "").Trim();
+                    if (trimmed.Length == 0) return null;
+                    string[] lines = trimmed.Split(new char[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
+                    string candidate = lines[lines.Length - 1].Trim();
+                    return Directory.Exists(candidate) ? candidate : null;
+                }
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        internal static bool PathExistsWithWildcard(string rawPath)
+        {
+            if (string.IsNullOrWhiteSpace(rawPath)) return false;
+            string exp = Environment.ExpandEnvironmentVariables(rawPath);
+            if (exp.IndexOf('*') < 0 && exp.IndexOf('?') < 0)
+            {
+                return File.Exists(exp) || Directory.Exists(exp);
+            }
+
+            try
+            {
+                string root = Path.GetPathRoot(exp);
+                if (string.IsNullOrEmpty(root) || !Directory.Exists(root)) return false;
+                string rest = exp.Substring(root.Length).Trim('\\');
+                if (rest.Length == 0) return true;
+                string[] segments = rest.Split(new char[] { '\\' }, StringSplitOptions.RemoveEmptyEntries);
+                List<string> currentDirs = new List<string> { root };
+
+                for (int i = 0; i < segments.Length; i++)
+                {
+                    string seg = segments[i];
+                    bool isLast = (i == segments.Length - 1);
+                    bool hasWild = (seg.IndexOf('*') >= 0 || seg.IndexOf('?') >= 0);
+                    List<string> nextDirs = new List<string>();
+
+                    foreach (string dir in currentDirs)
+                    {
+                        if (!Directory.Exists(dir)) continue;
+                        if (isLast)
+                        {
+                            if (hasWild)
+                            {
+                                if (Directory.GetFiles(dir, seg).Length > 0 || Directory.GetDirectories(dir, seg).Length > 0)
+                                    return true;
+                            }
+                            else
+                            {
+                                string candidate = Path.Combine(dir, seg);
+                                if (File.Exists(candidate) || Directory.Exists(candidate))
+                                    return true;
+                            }
+                        }
+                        else
+                        {
+                            if (hasWild)
+                            {
+                                foreach (string matchDir in Directory.GetDirectories(dir, seg))
+                                    nextDirs.Add(matchDir);
+                            }
+                            else
+                            {
+                                string sub = Path.Combine(dir, seg);
+                                if (Directory.Exists(sub)) nextDirs.Add(sub);
+                            }
+                        }
+                    }
+                    if (isLast) return false;
+                    if (nextDirs.Count == 0) return false;
+                    currentDirs = nextDirs;
+                }
+            }
+            catch { }
+            return false;
+        }
+
         private static bool IsItemInstalled(
             AppItem item,
             List<string> regNames,
             HashSet<string> pipNames,
-            List<string> vscodeExts)
+            List<string> vscodeExts,
+            Dictionary<string, bool> vsWorkloadCache)
         {
+            if (!string.IsNullOrWhiteSpace(item.VsWorkload))
+            {
+                bool hasWorkload;
+                if (!vsWorkloadCache.TryGetValue(item.VsWorkload, out hasWorkload))
+                {
+                    hasWorkload = !string.IsNullOrWhiteSpace(QueryVsWhereInstallationPath(item.VsWorkload));
+                    vsWorkloadCache[item.VsWorkload] = hasWorkload;
+                }
+                return hasWorkload;
+            }
+
             if (item.DetectPaths != null)
             {
                 foreach (string raw in item.DetectPaths)
                 {
-                    string exp = Environment.ExpandEnvironmentVariables(raw);
-                    if (File.Exists(exp) || Directory.Exists(exp)) return true;
+                    if (PathExistsWithWildcard(raw)) return true;
                 }
             }
 
@@ -3201,11 +3601,12 @@ namespace BootBox
             List<string> regNames = GetRegistryDisplayNames();
             HashSet<string> pipNames = GetInstalledPipPackages();
             List<string> vscodeExts = GetInstalledVscodeExtDirs();
+            Dictionary<string, bool> vsWorkloadCache = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
 
             int installedCount = 0;
             foreach (AppCardModel card in _allCards)
             {
-                bool installed = IsItemInstalled(card.Item, regNames, pipNames, vscodeExts);
+                bool installed = IsItemInstalled(card.Item, regNames, pipNames, vscodeExts, vsWorkloadCache);
                 if (installed)
                 {
                     card.SetInstalledStatus("설치됨", "Installed");
@@ -3244,7 +3645,7 @@ namespace BootBox
         {
             if (_dryRun)
             {
-                AppendLog(string.Format("[DryRun] 실행 시뮬레이션: \"{0}\" {1}", filePath, arguments));
+                AppendLog(string.Format(AppLang.T("[DryRun] 실행 시뮬레이션: \"{0}\" {1}", "[DryRun] Simulated run: \"{0}\" {1}"), filePath, arguments));
                 Thread.Sleep(120);
                 return 0;
             }
@@ -3313,13 +3714,13 @@ namespace BootBox
         {
             if (!SecurityValidator.IsSafePackageId(packageId))
             {
-                AppendLog("보안 차단: 허용되지 않는 winget 패키지 ID 형식입니다: " + packageId);
-                return new StepResult(false, "보안 차단");
+                AppendLog(AppLang.T("보안 차단: 허용되지 않는 winget 패키지 ID 형식입니다: ", "Blocked: invalid winget package ID format: ") + packageId);
+                return new StepResult(false, AppLang.T("보안 차단", "Blocked"));
             }
             if (!SecurityValidator.IsSafeOverrideArgs(overrideArgs))
             {
-                AppendLog("보안 차단: 허용되지 않는 override 인자 형식입니다.");
-                return new StepResult(false, "보안 차단");
+                AppendLog(AppLang.T("보안 차단: 허용되지 않는 override 인자 형식입니다.", "Blocked: invalid override argument format."));
+                return new StepResult(false, AppLang.T("보안 차단", "Blocked"));
             }
 
             StringBuilder sb = new StringBuilder();
@@ -3333,21 +3734,21 @@ namespace BootBox
                 sb.Append(" --silent");
             }
 
-            AppendLog("winget 설치 실행: " + packageId);
+            AppendLog(AppLang.T("winget 설치 실행: ", "Running winget install: ") + packageId);
             int code = RunExternalProcess(wingetExe, sb.ToString());
-            if (code == 0) return new StepResult(true, "설치 완료");
+            if (code == 0) return new StepResult(true, AppLang.T("설치 완료", "Installed"));
             if (code == 3010 || code == 1641)
             {
-                AppendLog("  -> 설치가 완료되었으며 시스템 재부팅이 권장됩니다 (" + packageId + ").");
-                return new StepResult(true, "완료(재부팅 권장)");
+                AppendLog(AppLang.T("  -> 설치가 완료되었으며 시스템 재부팅이 권장됩니다 (", "  -> Installed; a system restart is recommended (") + packageId + ").");
+                return new StepResult(true, AppLang.T("완료(재부팅 권장)", "Done (Reboot Rec.)"));
             }
             if (code == -1978335189 || code == -1978335135)
             {
-                AppendLog("  -> 이미 최신 버전이 설치되어 있습니다 (" + packageId + ").");
-                return new StepResult(true, "이미 설치됨");
+                AppendLog(AppLang.T("  -> 이미 최신 버전이 설치되어 있습니다 (", "  -> The latest version is already installed (") + packageId + ").");
+                return new StepResult(true, AppLang.T("이미 설치됨", "Already Installed"));
             }
-            AppendLog(string.Format("  -> winget 종료 코드: {0} ({1})", code, packageId));
-            return new StepResult(false, string.Format("실패({0})", code));
+            AppendLog(string.Format(AppLang.T("  -> winget 종료 코드: {0} ({1})", "  -> winget exit code: {0} ({1})"), code, packageId));
+            return new StepResult(false, string.Format(AppLang.T("실패({0})", "Failed({0})"), code));
         }
 
         private StepResult InstallSingleItem(AppItem item, string wingetExe)
@@ -3357,18 +3758,77 @@ namespace BootBox
 
             if (type == "winget")
             {
+                if (!string.IsNullOrWhiteSpace(item.VsWorkload))
+                {
+                    if (!SecurityValidator.IsSafePackageId(item.VsWorkload))
+                    {
+                        AppendLog(AppLang.T("보안 차단: 허용되지 않는 Visual Studio 워크로드 ID입니다: ", "Blocked: invalid Visual Studio workload ID: ") + item.VsWorkload);
+                        return new StepResult(false, AppLang.T("보안 차단", "Blocked"));
+                    }
+
+                    if (!_dryRun)
+                    {
+                        string withWorkload = QueryVsWhereInstallationPath(item.VsWorkload);
+                        if (!string.IsNullOrWhiteSpace(withWorkload))
+                        {
+                            AppendLog(AppLang.T(
+                                "  -> 해당 Visual Studio 워크로드가 이미 설치되어 있습니다: ",
+                                "  -> Visual Studio workload is already installed: "
+                            ) + item.VsWorkload);
+                            return new StepResult(true, AppLang.T("이미 설치됨", "Already Installed"));
+                        }
+
+                        string existingVsPath = QueryVsWhereInstallationPath(null);
+                        string vsSetup = ResolveVsSetupExe();
+                        if (!string.IsNullOrWhiteSpace(existingVsPath) &&
+                            existingVsPath.IndexOf('"') < 0 &&
+                            !SecurityValidator.IsReparsePoint(existingVsPath) &&
+                            vsSetup != null)
+                        {
+                            AppendLog(AppLang.T(
+                                "기존 Visual Studio 설치가 감지되어 워크로드를 추가 설치(modify)합니다: ",
+                                "Existing Visual Studio detected; modifying installation to add workload: "
+                            ) + item.VsWorkload);
+                            AppendLog(AppLang.T(
+                                "안내: Visual Studio Installer 진행 창이 표시될 수 있습니다.",
+                                "Note: Visual Studio Installer progress window may appear."
+                            ));
+                            string modArgs = string.Format(
+                                "modify --installPath \"{0}\" --add {1} --includeRecommended --passive --norestart --wait",
+                                existingVsPath.TrimEnd('\\'),
+                                item.VsWorkload
+                            );
+                            int modCode = RunExternalProcess(vsSetup, modArgs);
+                            if (_forceKillRequested)
+                            {
+                                return new StepResult(false, AppLang.T("강제 중단됨", "Force Stopped"));
+                            }
+                            if (modCode == 0)
+                            {
+                                return new StepResult(true, AppLang.T("설치 완료", "Installed"));
+                            }
+                            if (modCode == 3010 || modCode == 1641)
+                            {
+                                return new StepResult(true, AppLang.T("완료(재부팅 권장)", "Done (Reboot Rec.)"));
+                            }
+                            AppendLog(string.Format(AppLang.T("  -> Visual Studio modify 종료 코드: {0} ({1})", "  -> Visual Studio modify exit code: {0} ({1})"), modCode, item.VsWorkload));
+                            return new StepResult(false, string.Format(AppLang.T("실패({0})", "Failed({0})"), modCode));
+                        }
+                    }
+                }
+
                 if (wingetExe == null && !_dryRun)
                 {
-                    AppendLog("오류: winget.exe를 찾을 수 없습니다.");
-                    return new StepResult(false, "winget 없음");
+                    AppendLog(AppLang.T("오류: winget.exe를 찾을 수 없습니다.", "Error: winget.exe was not found."));
+                    return new StepResult(false, AppLang.T("winget 없음", "No winget"));
                 }
                 if (!string.IsNullOrWhiteSpace(item.OverrideArgs))
                 {
-                    AppendLog("안내: 별도 인스톨러 진행 창이 표시될 수 있습니다.");
+                    AppendLog(AppLang.T("안내: 별도 인스톨러 진행 창이 표시될 수 있습니다.", "Note: a separate installer window may appear."));
                 }
 
                 bool allOk = true;
-                string lastStatus = "설치 완료";
+                string lastStatus = AppLang.T("설치 완료", "Installed");
                 if (item.WingetIds != null)
                 {
                     foreach (string pkgId in item.WingetIds)
@@ -3398,30 +3858,30 @@ namespace BootBox
                     {
                         if (allowAgyFallback)
                         {
-                            AppendLog("공식 Antigravity CLI 설치 스크립트(HTTPS)로 대체 설치 시도...");
+                            AppendLog(AppLang.T("공식 Antigravity CLI 설치 스크립트(HTTPS)로 대체 설치 시도...", "Trying the official Antigravity CLI install script (HTTPS) instead..."));
                             const string safeOfficialCmd = "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; irm 'https://antigravity.google/cli/install.ps1' | iex";
                             int fb = RunExternalProcess("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" + safeOfficialCmd + "\"");
-                            if (fb == 0) { allOk = true; lastStatus = "설치 완료"; }
+                            if (fb == 0) { allOk = true; lastStatus = AppLang.T("설치 완료", "Installed"); }
                         }
                         else
                         {
-                            AppendLog("보안 차단: 화이트리스트에 등록되지 않은 스크립트 실행이 거부되었습니다.");
+                            AppendLog(AppLang.T("보안 차단: 화이트리스트에 등록되지 않은 스크립트 실행이 거부되었습니다.", "Blocked: the script is not on the allow list."));
                         }
                     }
                     else if (!string.IsNullOrWhiteSpace(item.FallbackNpmPackage))
                     {
                         if (!SecurityValidator.IsSafePackageId(item.FallbackNpmPackage))
                         {
-                            AppendLog("보안 차단: 허용되지 않는 npm 패키지명 형식입니다: " + item.FallbackNpmPackage);
+                            AppendLog(AppLang.T("보안 차단: 허용되지 않는 npm 패키지명 형식입니다: ", "Blocked: invalid npm package name: ") + item.FallbackNpmPackage);
                         }
                         else
                         {
                             string npm = ResolveNpmCmd();
                             if (npm != null)
                             {
-                                AppendLog("npm 글로벌 패키지로 대체 설치 시도: " + item.FallbackNpmPackage);
+                                AppendLog(AppLang.T("npm 글로벌 패키지로 대체 설치 시도: ", "Trying a global npm package instead: ") + item.FallbackNpmPackage);
                                 int nc = RunExternalProcess("cmd.exe", string.Format("/d /c \"\"{0}\" install -g {1}\"", npm, item.FallbackNpmPackage));
-                                if (nc == 0) { allOk = true; lastStatus = "설치 완료"; }
+                                if (nc == 0) { allOk = true; lastStatus = AppLang.T("설치 완료", "Installed"); }
                             }
                         }
                     }
@@ -3436,12 +3896,22 @@ namespace BootBox
                         string scriptsDir = Path.Combine(pyDir, "Scripts");
                         if (AddUserPathEntry(pyDir))
                         {
-                            AppendLog("Python 실행 경로 PATH 등록 완료: " + pyDir);
+                            AppendLog(AppLang.T("Python 실행 경로 PATH 등록 완료: ", "Added Python to PATH: ") + pyDir);
                         }
                         if (Directory.Exists(scriptsDir) && AddUserPathEntry(scriptsDir))
                         {
-                            AppendLog("Python Scripts 경로 PATH 등록 완료: " + scriptsDir);
+                            AppendLog(AppLang.T("Python Scripts 경로 PATH 등록 완료: ", "Added Python Scripts to PATH: ") + scriptsDir);
                         }
+                    }
+                }
+
+                if (allOk && !_dryRun && string.Equals(item.Id, "git-lfs", StringComparison.OrdinalIgnoreCase))
+                {
+                    string gitExe = FindCommandInPath("git.exe");
+                    if (gitExe != null)
+                    {
+                        AppendLog(AppLang.T("Git LFS 글로벌 훅 활성화(git lfs install) 실행 중...", "Activating global Git LFS hooks (git lfs install)..."));
+                        RunExternalProcess(gitExe, "lfs install");
                     }
                 }
 
@@ -3451,7 +3921,7 @@ namespace BootBox
                     {
                         if (AddUserPathEntry(dir))
                         {
-                            AppendLog("사용자 PATH 등록 완료: " + Environment.ExpandEnvironmentVariables(dir));
+                            AppendLog(AppLang.T("사용자 PATH 등록 완료: ", "Added to user PATH: ") + Environment.ExpandEnvironmentVariables(dir));
                         }
                     }
                 }
@@ -3466,15 +3936,15 @@ namespace BootBox
                 bool freshMsysInstall = !File.Exists(msysBash);
                 if (freshMsysInstall)
                 {
-                    if (wingetExe == null && !_dryRun) return new StepResult(false, "winget 없음");
+                    if (wingetExe == null && !_dryRun) return new StepResult(false, AppLang.T("winget 없음", "No winget"));
                     StepResult r = RunWingetPackage(wingetExe, "MSYS2.MSYS2", null);
                     if (!r.Success && !File.Exists(msysBash)) return r;
-                    AppendLog("MSYS2 최초 환경 초기화 워밍업 실행 중...");
+                    AppendLog(AppLang.T("MSYS2 최초 환경 초기화 워밍업 실행 중...", "Running first-time MSYS2 initialization..."));
                     RunExternalProcess(msysBash, "-lc \"exit\"");
                 }
                 else
                 {
-                    AppendLog("MSYS2 기본 환경이 이미 설치되어 있습니다 (C:\\msys64).");
+                    AppendLog(AppLang.T("MSYS2 기본 환경이 이미 설치되어 있습니다 (C:\\msys64).", "MSYS2 is already installed (C:\\msys64)."));
                 }
 
                 List<string> validPacman = new List<string>();
@@ -3484,8 +3954,8 @@ namespace BootBox
                     {
                         if (!SecurityValidator.IsSafePackageId(p))
                         {
-                            AppendLog("보안 차단: 허용되지 않는 pacman 패키지명입니다: " + p);
-                            return new StepResult(false, "보안 차단");
+                            AppendLog(AppLang.T("보안 차단: 허용되지 않는 pacman 패키지명입니다: ", "Blocked: invalid pacman package name: ") + p);
+                            return new StepResult(false, AppLang.T("보안 차단", "Blocked"));
                         }
                         validPacman.Add(p);
                     }
@@ -3496,9 +3966,9 @@ namespace BootBox
                 }
 
                 string pkgs = string.Join(" ", validPacman.ToArray());
-                AppendLog("MSYS2 pacman으로 C/C++ 툴체인 설치 중: " + pkgs);
+                AppendLog(AppLang.T("MSYS2 pacman으로 C/C++ 툴체인 설치 중: ", "Installing the C/C++ toolchain with MSYS2 pacman: ") + pkgs);
                 int pc = RunExternalProcess(msysBash, "-lc \"pacman -Sy --noconfirm --needed " + pkgs + "\"");
-                if (pc != 0) return new StepResult(false, string.Format("pacman 오류({0})", pc));
+                if (pc != 0) return new StepResult(false, string.Format(AppLang.T("pacman 오류({0})", "pacman error({0})"), pc));
 
                 if (item.PostPathAdd != null && !_dryRun)
                 {
@@ -3506,11 +3976,11 @@ namespace BootBox
                     {
                         if (AddUserPathEntry(dir))
                         {
-                            AppendLog("사용자 PATH 등록 완료: " + Environment.ExpandEnvironmentVariables(dir));
+                            AppendLog(AppLang.T("사용자 PATH 등록 완료: ", "Added to user PATH: ") + Environment.ExpandEnvironmentVariables(dir));
                         }
                     }
                 }
-                return new StepResult(true, "설치 완료");
+                return new StepResult(true, AppLang.T("설치 완료", "Installed"));
             }
 
             if (type == "pip")
@@ -3518,8 +3988,8 @@ namespace BootBox
                 string py = ResolvePythonExe();
                 if (py == null && !_dryRun)
                 {
-                    AppendLog("오류: Python이 설치되어 있지 않습니다. 'Python 3.12' 항목을 함께 체크해 주세요.");
-                    return new StepResult(false, "Python 필요");
+                    AppendLog(AppLang.T("오류: Python이 설치되어 있지 않습니다. 'Python 3.12' 항목을 함께 체크해 주세요.", "Error: Python is not installed. Also select 'Python 3.12'."));
+                    return new StepResult(false, AppLang.T("Python 필요", "Python required"));
                 }
 
                 List<string> validPip = new List<string>();
@@ -3529,16 +3999,16 @@ namespace BootBox
                     {
                         if (!SecurityValidator.IsSafePackageId(p))
                         {
-                            AppendLog("보안 차단: 허용되지 않는 pip 패키지명입니다: " + p);
-                            return new StepResult(false, "보안 차단");
+                            AppendLog(AppLang.T("보안 차단: 허용되지 않는 pip 패키지명입니다: ", "Blocked: invalid pip package name: ") + p);
+                            return new StepResult(false, AppLang.T("보안 차단", "Blocked"));
                         }
                         validPip.Add(p);
                     }
                 }
                 string pkgs = string.Join(" ", validPip.ToArray());
-                AppendLog("pip 패키지 설치 중: " + pkgs);
+                AppendLog(AppLang.T("pip 패키지 설치 중: ", "Installing pip packages: ") + pkgs);
                 int code = RunExternalProcess(py ?? "python.exe", "-m pip install --upgrade pip " + pkgs);
-                return code == 0 ? new StepResult(true, "설치 완료") : new StepResult(false, string.Format("실패({0})", code));
+                return code == 0 ? new StepResult(true, AppLang.T("설치 완료", "Installed")) : new StepResult(false, string.Format(AppLang.T("실패({0})", "Failed({0})"), code));
             }
 
             if (type == "vscode-ext")
@@ -3546,8 +4016,8 @@ namespace BootBox
                 string codeCmd = ResolveCodeCmd();
                 if (codeCmd == null && !_dryRun)
                 {
-                    AppendLog("오류: VS Code가 설치되어 있지 않습니다. 'Visual Studio Code' 항목을 함께 체크해 주세요.");
-                    return new StepResult(false, "VS Code 필요");
+                    AppendLog(AppLang.T("오류: VS Code가 설치되어 있지 않습니다. 'Visual Studio Code' 항목을 함께 체크해 주세요.", "Error: VS Code is not installed. Also select 'Visual Studio Code'."));
+                    return new StepResult(false, AppLang.T("VS Code 필요", "VS Code required"));
                 }
 
                 int failed = 0;
@@ -3561,18 +4031,18 @@ namespace BootBox
                         }
                         if (!SecurityValidator.IsSafePackageId(ext))
                         {
-                            AppendLog("보안 차단: 허용되지 않는 VS Code 확장 ID입니다: " + ext);
+                            AppendLog(AppLang.T("보안 차단: 허용되지 않는 VS Code 확장 ID입니다: ", "Blocked: invalid VS Code extension ID: ") + ext);
                             failed++;
                             continue;
                         }
-                        AppendLog("VS Code 확장 설치 중: " + ext);
+                        AppendLog(AppLang.T("VS Code 확장 설치 중: ", "Installing VS Code extension: ") + ext);
                         int ec = RunExternalProcess("cmd.exe", string.Format("/d /c \"\"{0}\" --install-extension {1} --force\"", codeCmd ?? "code.cmd", ext));
                         if (ec != 0) failed++;
                     }
                 }
                 return failed == 0
-                    ? new StepResult(true, "설치 완료")
-                    : new StepResult(false, string.Format("일부 실패({0})", failed));
+                    ? new StepResult(true, AppLang.T("설치 완료", "Installed"))
+                    : new StepResult(false, string.Format(AppLang.T("일부 실패({0})", "Partly failed({0})"), failed));
             }
 
             if (type == "local-or-url")
@@ -3580,14 +4050,14 @@ namespace BootBox
                 string pattern = string.IsNullOrWhiteSpace(item.FilePattern) ? "*" : item.FilePattern;
                 if (!SecurityValidator.IsSafeFilePattern(pattern))
                 {
-                    AppendLog("보안 차단: 허용되지 않는 filePattern 형식입니다: " + pattern);
-                    return new StepResult(false, "보안 차단");
+                    AppendLog(AppLang.T("보안 차단: 허용되지 않는 filePattern 형식입니다: ", "Blocked: invalid filePattern format: ") + pattern);
+                    return new StepResult(false, AppLang.T("보안 차단", "Blocked"));
                 }
 
                 if (Directory.Exists(_installersDir) && SecurityValidator.IsReparsePoint(_installersDir))
                 {
-                    AppendLog("보안 차단: installers 폴더가 심볼릭 링크/정션(ReparsePoint)입니다.");
-                    return new StepResult(false, "보안 차단");
+                    AppendLog(AppLang.T("보안 차단: installers 폴더가 심볼릭 링크/정션(ReparsePoint)입니다.", "Blocked: the installers folder is a symbolic link or junction (ReparsePoint)."));
+                    return new StepResult(false, AppLang.T("보안 차단", "Blocked"));
                 }
 
                 string[] files = Directory.Exists(_installersDir)
@@ -3602,12 +4072,12 @@ namespace BootBox
                     if (!target.StartsWith(installersRoot, StringComparison.OrdinalIgnoreCase) ||
                         SecurityValidator.IsReparsePoint(target))
                     {
-                        AppendLog("보안 차단: installers 폴더 외부 파일 또는 심볼릭 링크 실행이 차단되었습니다.");
-                        return new StepResult(false, "보안 차단");
+                        AppendLog(AppLang.T("보안 차단: installers 폴더 외부 파일 또는 심볼릭 링크 실행이 차단되었습니다.", "Blocked: files outside the installers folder and symbolic links cannot be run."));
+                        return new StepResult(false, AppLang.T("보안 차단", "Blocked"));
                     }
 
                     string ext = Path.GetExtension(target).ToLowerInvariant();
-                    AppendLog("로컬 설치 파일 발견: " + Path.GetFileName(target));
+                    AppendLog(AppLang.T("로컬 설치 파일 발견: ", "Found local installer: ") + Path.GetFileName(target));
                     if (!_dryRun)
                     {
                         if (ext == ".exe" || ext == ".msi")
@@ -3616,7 +4086,7 @@ namespace BootBox
                             string signerInfo;
                             AuthenticodeVerifier.InspectFile(target, out signedOk, out signerInfo);
                             string sha256Hex = SecurityValidator.ComputeFileSha256Hex(target);
-                            AppendLog("  -> 서명 검증: " + signerInfo);
+                            AppendLog(AppLang.T("  -> 서명 검증: ", "  -> Signature: ") + signerInfo);
                             AppendLog("  -> SHA-256: " + sha256Hex);
 
                             MessageBoxResult confirm = MessageBoxResult.No;
@@ -3660,7 +4130,7 @@ namespace BootBox
 
                             if (confirm != MessageBoxResult.Yes)
                             {
-                                AppendLog("사용자가 로컬 설치 파일 실행을 취소했습니다: " + Path.GetFileName(target));
+                                AppendLog(AppLang.T("사용자가 로컬 설치 파일 실행을 취소했습니다: ", "You canceled running the local installer: ") + Path.GetFileName(target));
                                 return new StepResult(false, AppLang.T("실행 취소됨", "Canceled"));
                             }
 
@@ -3676,10 +4146,10 @@ namespace BootBox
                             {
                                 if (AppLang.IsUacCancelled(ex))
                                 {
-                                    AppendLog("UAC 승인이 취소되어 로컬 설치 파일 실행을 중단했습니다: " + Path.GetFileName(target));
+                                    AppendLog(AppLang.T("UAC 승인이 취소되어 로컬 설치 파일 실행을 중단했습니다: ", "UAC approval was canceled; the local installer was not run: ") + Path.GetFileName(target));
                                     return new StepResult(false, AppLang.T("실행 취소됨", "Canceled"));
                                 }
-                                AppendLog("로컬 설치 파일 실행 오류: " + AppLang.DescribeError(ex));
+                                AppendLog(AppLang.T("로컬 설치 파일 실행 오류: ", "Failed to run local installer: ") + AppLang.DescribeError(ex));
                                 return new StepResult(false, AppLang.T("실행 오류", "Launch Error"));
                             }
                         }
@@ -3691,28 +4161,28 @@ namespace BootBox
                             Process.Start(selPsi);
                         }
                     }
-                    return new StepResult(true, "실행됨");
+                    return new StepResult(true, AppLang.T("실행됨", "Launched"));
                 }
                 else
                 {
                     string safeUrl;
                     if (!SecurityValidator.IsSafeHttpsUrl(item.Url, out safeUrl))
                     {
-                        AppendLog("보안 차단: HTTPS 공식 웹 주소만 열 수 있습니다: " + (item.Url ?? ""));
-                        return new StepResult(false, "보안 차단");
+                        AppendLog(AppLang.T("보안 차단: HTTPS 공식 웹 주소만 열 수 있습니다: ", "Blocked: only official HTTPS addresses can be opened: ") + (item.Url ?? ""));
+                        return new StepResult(false, AppLang.T("보안 차단", "Blocked"));
                     }
-                    AppendLog("공식 다운로드 페이지(HTTPS)를 엽니다: " + safeUrl);
+                    AppendLog(AppLang.T("공식 다운로드 페이지(HTTPS)를 엽니다: ", "Opening the official download page (HTTPS): ") + safeUrl);
                     if (!_dryRun)
                     {
                         ProcessStartInfo urlPsi = new ProcessStartInfo(safeUrl);
                         urlPsi.UseShellExecute = true;
                         Process.Start(urlPsi);
                     }
-                    return new StepResult(true, "페이지 열림");
+                    return new StepResult(true, AppLang.T("페이지 열림", "Page opened"));
                 }
             }
 
-            return new StepResult(false, "알 수 없는 유형");
+            return new StepResult(false, AppLang.T("알 수 없는 유형", "Unknown type"));
         }
 
         private void OnStartInstallClick(object sender, RoutedEventArgs e)
@@ -3736,6 +4206,36 @@ namespace BootBox
                 );
                 return;
             }
+
+            // 수동/웹 설치 항목은 이미 설치돼 있어도 파일·웹페이지가 다시 열리므로 항목별로 확인받는다.
+            // 카드 상태는 페이지만 열어도 '완료'가 되므로 실제 설치 여부를 다시 검사한다.
+            List<string> regNames = GetRegistryDisplayNames();
+            for (int i = targets.Count - 1; i >= 0; i--)
+            {
+                AppCardModel card = targets[i];
+                if (card.Item.Type != "local-or-url" ||
+                    !IsItemInstalled(card.Item, regNames, new HashSet<string>(), new List<string>(), new Dictionary<string, bool>()))
+                {
+                    continue;
+                }
+
+                MessageBoxResult again = MessageBox.Show(
+                    Window,
+                    AppLang.IsEn
+                        ? card.Name + " is already installed.\nContinuing will run its installer or open the download page again.\n\nContinue?"
+                        : card.Name + " 항목은 이미 설치되어 있습니다.\n계속하면 설치 파일이 다시 실행되거나 다운로드 페이지가 열립니다.\n\n계속하시겠습니까?",
+                    AppLang.T("이미 설치된 항목", "Already Installed"),
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning,
+                    MessageBoxResult.No
+                );
+                if (again != MessageBoxResult.Yes)
+                {
+                    AppendLog(AppLang.T("이미 설치되어 건너뜀: ", "Skipped, already installed: ") + card.Name);
+                    targets.RemoveAt(i);
+                }
+            }
+            if (targets.Count == 0) return;
 
             string wingetExe = ResolveWingetExe();
             if (wingetExe == null && !_dryRun)
@@ -4142,9 +4642,48 @@ namespace BootBox
                 if (File.Exists(tempCheckpoint)) File.Delete(tempCheckpoint);
             }
 
+            // 5) 2계층(상위 범주 / 하위 범주) 필터링, 접기/펼치기 및 와일드카드 경로 감지 검증
+            SelectCategoryKey("GRP::게임 개발 · 전공 툴");
+            int gameGroupItems = _visibleCards.Count;
+            SelectCategoryKey("CAT::게임 개발 · Unity");
+            int unityCatItems = _visibleCards.Count;
+            if (unityCatItems < 4 || gameGroupItems <= unityCatItems)
+            {
+                throw new InvalidOperationException("2-level category filtering self-test failed.");
+            }
+            ToggleCategoryGroupExpanded("게임 개발 · 전공 툴");
+            bool foundCollapsedChild = false;
+            foreach (CategoryNavItem nav in _categories)
+            {
+                if (nav.IsSubCategory && nav.GroupKey == "게임 개발 · 전공 툴" && nav.RowVisibility == Visibility.Collapsed)
+                {
+                    foundCollapsedChild = true;
+                }
+            }
+            ToggleCategoryGroupExpanded("게임 개발 · 전공 툴");
+            SelectCategoryKey("__ALL__");
+            if (!foundCollapsedChild || _visibleCards.Count != _allCards.Count)
+            {
+                throw new InvalidOperationException("2-level group collapse/expand self-test failed.");
+            }
+
+            if (!PathExistsWithWildcard("%SystemRoot%\\System*\\cmd.exe") ||
+                PathExistsWithWildcard("%SystemRoot%\\BootBoxNonExistent_*\\nope.exe"))
+            {
+                throw new InvalidOperationException("Wildcard path detection self-test failed.");
+            }
+
+            int groupCount = 0;
+            int subCatCount = 0;
+            foreach (CategoryNavItem nav in _categories)
+            {
+                if (nav.IsGroupHeader) groupCount++;
+                else if (nav.IsSubCategory) subCatCount++;
+            }
+
             return string.Format(
-                "SELFTEST_OK: UI=WPF-ORCA-Monochrome Lang=KO+EN Security=Hardened Features=Sidebar+TriCheck+MissingFilter+SafeResume Items={0} Categories={1} Winget={2} NonWinget={3} PkgExt={4} Installed={5} Missing={6} LogVisible={7}",
-                _allCards.Count, _categories.Count - 1, wingetSupportedCount, manualCount, pkgExtCount, installed, expectedMissing, _logVisible
+                "SELFTEST_OK: UI=WPF-ORCA-Monochrome Lang=KO+EN Security=Hardened Features=2LevelCat+Unity6.3+VsModify+SafeResume Items={0} Groups={1} Categories={2} Winget={3} NonWinget={4} PkgExt={5} Installed={6} Missing={7} LogVisible={8}",
+                _allCards.Count, groupCount, subCatCount, wingetSupportedCount, manualCount, pkgExtCount, installed, expectedMissing, _logVisible
             );
         }
     }
@@ -4779,13 +5318,15 @@ namespace BootBox
             string snippet =
                 "  {\r\n" +
                 "    \"id\": \"" + EscapeJsonString(safeId) + "\",\r\n" +
-                "    \"category\": \"1. 필수 런타임 · 기본 유틸리티\",\r\n" +
-                "    \"categoryEn\": \"1. Core Runtimes & Utilities\",\r\n" +
+                "    \"group\": \"시스템 · 인프라\",\r\n" +
+                "    \"groupEn\": \"System & Infra\",\r\n" +
+                "    \"category\": \"필수 런타임 · 유틸리티\",\r\n" +
+                "    \"categoryEn\": \"Core Runtimes & Utilities\",\r\n" +
                 "    \"name\": \"" + EscapeJsonString(sel.Name) + "\",\r\n" +
                 "    \"nameEn\": \"" + EscapeJsonString(sel.Name) + "\",\r\n" +
                 "    \"description\": \"winget 자동 설치 항목 (" + EscapeJsonString(sel.PackageId) + ")\",\r\n" +
                 "    \"descriptionEn\": \"Automated winget install (" + EscapeJsonString(sel.PackageId) + ")\",\r\n" +
-                "    \"defaultChecked\": true,\r\n" +
+                "    \"defaultChecked\": false,\r\n" +
                 "    \"type\": \"winget\",\r\n" +
                 "    \"wingetIds\": [\r\n" +
                 "      \"" + EscapeJsonString(sel.PackageId) + "\"\r\n" +
@@ -4818,13 +5359,15 @@ namespace BootBox
             string snippet =
                 "  {\r\n" +
                 "    \"id\": \"" + EscapeJsonString(safeId) + "\",\r\n" +
-                "    \"category\": \"7. 개발 패키지 · VS Code 확장 · 전공 툴\",\r\n" +
-                "    \"categoryEn\": \"7. Dev Packages, Extensions & Domain Tools\",\r\n" +
+                "    \"group\": \"게임 개발 · 전공 툴\",\r\n" +
+                "    \"groupEn\": \"Game Dev & Specialized\",\r\n" +
+                "    \"category\": \"임베디드 · 하드웨어\",\r\n" +
+                "    \"categoryEn\": \"Embedded & Hardware\",\r\n" +
                 "    \"name\": \"" + EscapeJsonString(rawName) + "\",\r\n" +
                 "    \"nameEn\": \"" + EscapeJsonString(rawName) + "\",\r\n" +
                 "    \"description\": \"installers 폴더 내 설치파일 자동 실행 (없을 시 공식 다운로드 페이지 오픈)\",\r\n" +
                 "    \"descriptionEn\": \"Runs local installer from installers folder (or opens official page)\",\r\n" +
-                "    \"defaultChecked\": true,\r\n" +
+                "    \"defaultChecked\": false,\r\n" +
                 "    \"type\": \"local-or-url\",\r\n" +
                 "    \"filePattern\": \"*" + EscapeJsonString(fileToken) + "*\",\r\n" +
                 "    \"url\": \"https://example.com\",\r\n" +

@@ -115,7 +115,7 @@ namespace BootBoxSetup
             }
             catch { }
 
-            IsEn = !CultureInfo.CurrentUICulture.TwoLetterISOLanguageName.Equals("ko", StringComparison.OrdinalIgnoreCase);
+            IsEn = true; // 저장된 언어 설정이 없으면 기본값은 영어
             ApplyThreadCulture();
         }
 
@@ -948,6 +948,18 @@ namespace BootBoxSetup
             );
             if (ans != MessageBoxResult.Yes) return;
 
+            bool deleteUserData = BootBoxShared.UserData.HasUserFiles(targetDir) && MessageBox.Show(
+                Window,
+                SetupLang.T(
+                    "직접 넣은 설치 파일, 로그, 편집한 목록도 모두 삭제하시겠습니까?\n\n'아니요'를 누르면 남겨 둡니다.",
+                    "Also delete your installer files, logs and edited list?\n\nChoose 'No' to keep them."
+                ),
+                SetupLang.T("사용자 파일 삭제", "Delete Your Files"),
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question,
+                MessageBoxResult.No
+            ) == MessageBoxResult.Yes;
+
             SetBusy(true);
             _progressBar.Value = 0;
 
@@ -963,7 +975,7 @@ namespace BootBoxSetup
 
                     ProcessStartInfo psi = new ProcessStartInfo();
                     psi.FileName = Process.GetCurrentProcess().MainModule.FileName;
-                    psi.Arguments = string.Format(
+                    psi.Arguments = (deleteUserData ? "--delete-all " : "") + string.Format(
                         "--elevated-uninstall --dir \"{0}\" --lang {1}",
                         targetDir,
                         SetupLang.IsEn ? "en" : "ko"
@@ -976,7 +988,7 @@ namespace BootBoxSetup
                 }
 
                 InstallerEngine.PerformUninstall(
-                    targetDir, true,
+                    targetDir, true, deleteUserData,
                     delegate(int percent, string msg)
                     {
                         _progressBar.Value = Math.Max(0, Math.Min(100, percent));
@@ -1234,6 +1246,8 @@ namespace BootBoxSetup
 
             string fullTargetRoot = safeTargetDir + "\\";
 
+            BootBoxShared.UserData.BackupEditedCatalog(safeTargetDir);
+
             Assembly asm = Assembly.GetExecutingAssembly();
             using (Stream resStream = asm.GetManifestResourceStream(ResourceName))
             {
@@ -1277,6 +1291,8 @@ namespace BootBoxSetup
                     }
                 }
             }
+
+            BootBoxShared.UserData.RecordCatalog(safeTargetDir);
 
             string mainExe = Path.Combine(safeTargetDir, "BootBox.exe");
             string uninstExe = Path.Combine(safeTargetDir, "Uninstall.exe");
@@ -1331,7 +1347,7 @@ namespace BootBoxSetup
                     {
                         EnsureNotReparsePoint(legacyDir);
                         StopRunningBootBoxProcesses(legacyDir);
-                        Directory.Delete(legacyDir, true);
+                        BootBoxShared.UserData.RemoveProgramFiles(legacyDir, false);
                     }
                     catch { }
                 }
@@ -1343,6 +1359,7 @@ namespace BootBoxSetup
         public static void PerformUninstall(
             string targetDir,
             bool removeSystemEntries,
+            bool deleteUserData,
             Action<int, string> onProgress)
         {
             string safeTargetDir;
@@ -1412,7 +1429,7 @@ namespace BootBoxSetup
             string folderName = Path.GetFileName(cleanDir) ?? "";
             bool hasBootBoxExe = File.Exists(Path.Combine(cleanDir, "BootBox.exe"));
 
-            if (Directory.Exists(cleanDir) && hasBootBoxExe &&
+            if (deleteUserData && Directory.Exists(cleanDir) && hasBootBoxExe &&
                 (folderName.Equals("BootBox", StringComparison.OrdinalIgnoreCase) ||
                  folderName.StartsWith("verify-install", StringComparison.OrdinalIgnoreCase)))
             {
@@ -1420,15 +1437,7 @@ namespace BootBoxSetup
             }
             else if (Directory.Exists(cleanDir) && hasBootBoxExe)
             {
-                string[] knownFiles = new string[]
-                {
-                    "BootBox.exe", "Uninstall.exe", "apps.json", "bootbox.ico", "README.md", "README.txt"
-                };
-                foreach (string f in knownFiles)
-                {
-                    string fp = Path.Combine(cleanDir, f);
-                    if (File.Exists(fp)) File.Delete(fp);
-                }
+                BootBoxShared.UserData.RemoveProgramFiles(cleanDir, false);
             }
 
             if (onProgress != null) onProgress(100, SetupLang.T("BootBox 제거가 완료되었습니다.", "BootBox uninstallation completed."));
@@ -1498,7 +1507,7 @@ namespace BootBoxSetup
                 if (args[i].Equals("--test-uninstall", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
                 {
                     SetupLang.Initialize("ko");
-                    InstallerEngine.PerformUninstall(args[i + 1], false, null);
+                    InstallerEngine.PerformUninstall(args[i + 1], false, false, null);
                     return 0;
                 }
             }
@@ -1557,7 +1566,7 @@ namespace BootBoxSetup
             {
                 try
                 {
-                    InstallerEngine.PerformUninstall(targetDir, true, null);
+                    InstallerEngine.PerformUninstall(targetDir, true, Array.IndexOf(args, "--delete-all") >= 0, null);
                     MessageBox.Show(
                         SetupLang.T("BootBox 제거가 완료되었습니다!", "BootBox has been uninstalled!"),
                         SetupLang.T("BootBox 제거 완료", "Uninstall Complete"),

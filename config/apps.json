@@ -1,13 +1,15 @@
 [
   {
     "id": "vcredist",
-    "category": "1. 필수 런타임 · 기본 유틸리티",
-    "categoryEn": "1. Core Runtimes & Utilities",
+    "group": "시스템 · 인프라",
+    "groupEn": "System & Infra",
+    "category": "필수 런타임 · 유틸리티",
+    "categoryEn": "Core Runtimes & Utilities",
     "name": "Microsoft Visual C++ 통합 런타임 (x64 / x86)",
     "nameEn": "Microsoft Visual C++ Redistributable (x64 / x86)",
     "description": "포맷 직후 각종 프로그램 실행 오류(DLL 누락) 방지용 필수 런타임",
     "descriptionEn": "Essential VC++ runtime libraries preventing missing-DLL startup errors on a fresh PC",
-    "defaultChecked": true,
+    "defaultChecked": false,
     "type": "winget",
     "wingetIds": [
       "Microsoft.VCRedist.2015+.x64",
@@ -17,13 +19,15 @@
   },
   {
     "id": "chrome",
-    "category": "1. 필수 런타임 · 기본 유틸리티",
-    "categoryEn": "1. Core Runtimes & Utilities",
+    "group": "시스템 · 인프라",
+    "groupEn": "System & Infra",
+    "category": "필수 런타임 · 유틸리티",
+    "categoryEn": "Core Runtimes & Utilities",
     "name": "Google Chrome",
     "nameEn": "Google Chrome",
     "description": "Penpot 웹 접속, AI CLI 로그인 인증 및 웹 화상회의용 브라우저",
     "descriptionEn": "Primary browser for Penpot web design, AI CLI OAuth sign-in, and web meetings",
-    "defaultChecked": true,
+    "defaultChecked": false,
     "type": "winget",
     "wingetIds": [
       "Google.Chrome"
@@ -36,13 +40,15 @@
   },
   {
     "id": "bandizip",
-    "category": "1. 필수 런타임 · 기본 유틸리티",
-    "categoryEn": "1. Core Runtimes & Utilities",
+    "group": "시스템 · 인프라",
+    "groupEn": "System & Infra",
+    "category": "필수 런타임 · 유틸리티",
+    "categoryEn": "Core Runtimes & Utilities",
     "name": "반디집 (Bandizip)",
     "nameEn": "Bandizip",
     "description": "빠른 압축 및 압축 해제 유틸리티",
     "descriptionEn": "Fast archive compression and extraction utility",
-    "defaultChecked": true,
+    "defaultChecked": false,
     "type": "winget",
     "wingetIds": [
       "Bandisoft.Bandizip"
@@ -53,13 +59,15 @@
   },
   {
     "id": "kakaotalk",
-    "category": "1. 필수 런타임 · 기본 유틸리티",
-    "categoryEn": "1. Core Runtimes & Utilities",
+    "group": "시스템 · 인프라",
+    "groupEn": "System & Infra",
+    "category": "필수 런타임 · 유틸리티",
+    "categoryEn": "Core Runtimes & Utilities",
     "name": "카카오톡 (KakaoTalk)",
     "nameEn": "KakaoTalk",
     "description": "협업 소통 및 파일 공유용 메신저",
     "descriptionEn": "Desktop messenger for team communication and file sharing",
-    "defaultChecked": true,
+    "defaultChecked": false,
     "type": "winget",
     "wingetIds": [
       "Kakao.KakaoTalk"
@@ -72,13 +80,15 @@
   },
   {
     "id": "tailscale",
-    "category": "2. 원격 접속 · 네트워크",
-    "categoryEn": "2. Remote Access & Networking",
+    "group": "시스템 · 인프라",
+    "groupEn": "System & Infra",
+    "category": "원격 · 네트워크 · 가상화",
+    "categoryEn": "Remote, Network & VM",
     "name": "Tailscale",
     "nameEn": "Tailscale",
     "description": "메인 데스크톱(ORCA / Penpot / Remote-SSH) 사설망 원격 접속",
     "descriptionEn": "Zero-config mesh VPN to connect to main desktop (ORCA, Penpot, Remote-SSH)",
-    "defaultChecked": true,
+    "defaultChecked": false,
     "type": "winget",
     "wingetIds": [
       "Tailscale.Tailscale"
@@ -89,13 +99,15 @@
   },
   {
     "id": "wireshark",
-    "category": "2. 원격 접속 · 네트워크",
-    "categoryEn": "2. Remote Access & Networking",
+    "group": "시스템 · 인프라",
+    "groupEn": "System & Infra",
+    "category": "원격 · 네트워크 · 가상화",
+    "categoryEn": "Remote, Network & VM",
     "name": "Wireshark",
     "nameEn": "Wireshark",
     "description": "네트워크 패킷 분석 도구 (실시간 캡처용 Npcap은 https://npcap.com 참고)",
     "descriptionEn": "Network protocol and packet analyzer (see https://npcap.com for live capture driver)",
-    "defaultChecked": true,
+    "defaultChecked": false,
     "type": "winget",
     "wingetIds": [
       "WiresharkFoundation.Wireshark"
@@ -105,14 +117,36 @@
     ]
   },
   {
+    "id": "vmware-workstation",
+    "group": "시스템 · 인프라",
+    "groupEn": "System & Infra",
+    "category": "원격 · 네트워크 · 가상화",
+    "categoryEn": "Remote, Network & VM",
+    "name": "VMware Workstation Pro",
+    "nameEn": "VMware Workstation Pro",
+    "description": "installers 폴더 내 설치파일 자동 실행 (없을 시 공식 다운로드 페이지 오픈 · Windows ISO 별도)",
+    "descriptionEn": "Runs local installer from installers folder or opens official page (Windows ISO separate)",
+    "defaultChecked": false,
+    "type": "local-or-url",
+    "filePattern": "*VMware-workstation*",
+    "url": "https://www.vmware.com/products/desktop-hypervisor/workstation-and-fusion",
+    "detectPaths": [
+      "%ProgramFiles(x86)%\\VMware\\VMware Workstation\\vmware.exe",
+      "%ProgramFiles%\\VMware\\VMware Workstation\\vmware.exe"
+    ],
+    "detectRegistryPattern": "VMware Workstation"
+  },
+  {
     "id": "git",
-    "category": "3. 핵심 개발 언어 · Git",
-    "categoryEn": "3. Core Languages & Git",
+    "group": "언어 · 빌드 환경",
+    "groupEn": "Languages & Build",
+    "category": "버전 관리 · 핵심 런타임",
+    "categoryEn": "Git & Core Runtimes",
     "name": "Git",
     "nameEn": "Git",
     "description": "소스코드 버전 관리 및 AI 코딩 에이전트 필수 도구",
     "descriptionEn": "Distributed version control system required by development tools and AI coding agents",
-    "defaultChecked": true,
+    "defaultChecked": false,
     "type": "winget",
     "wingetIds": [
       "Git.Git"
@@ -125,14 +159,40 @@
     ]
   },
   {
+    "id": "git-lfs",
+    "group": "언어 · 빌드 환경",
+    "groupEn": "Languages & Build",
+    "category": "버전 관리 · 핵심 런타임",
+    "categoryEn": "Git & Core Runtimes",
+    "name": "Git LFS (대용량 에셋 · 바이너리 버전 관리)",
+    "nameEn": "Git LFS (Large Asset Version Control)",
+    "description": "Unity 3D 모델·텍스처·오디오 등 대용량 에셋 Git 관리 플러그인 (설치 시 git lfs install 자동 초기화)",
+    "descriptionEn": "Git extension for versioning large Unity 3D models, textures & audio (auto-runs git lfs install)",
+    "defaultChecked": false,
+    "type": "winget",
+    "wingetIds": [
+      "GitHub.GitLFS"
+    ],
+    "detectCommands": [
+      "git-lfs"
+    ],
+    "detectPaths": [
+      "%ProgramFiles%\\Git LFS\\git-lfs.exe",
+      "%ProgramFiles%\\Git\\mingw64\\bin\\git-lfs.exe"
+    ],
+    "detectRegistryPattern": "Git LFS"
+  },
+  {
     "id": "python312",
-    "category": "3. 핵심 개발 언어 · Git",
-    "categoryEn": "3. Core Languages & Git",
+    "group": "언어 · 빌드 환경",
+    "groupEn": "Languages & Build",
+    "category": "버전 관리 · 핵심 런타임",
+    "categoryEn": "Git & Core Runtimes",
     "name": "Python 3.12",
     "nameEn": "Python 3.12",
-    "description": "Python 3.12 런타임 및 pip 패키지 관리자",
+    "description": "Python 3.12 런타임 및 pip 패키지 관리자 (PATH 자동 등록)",
     "descriptionEn": "Python 3.12 runtime and pip package manager with automatic PATH registration",
-    "defaultChecked": true,
+    "defaultChecked": false,
     "type": "winget",
     "wingetIds": [
       "Python.Python.3.12"
@@ -144,13 +204,15 @@
   },
   {
     "id": "uv",
-    "category": "3. 핵심 개발 언어 · Git",
-    "categoryEn": "3. Core Languages & Git",
+    "group": "언어 · 빌드 환경",
+    "groupEn": "Languages & Build",
+    "category": "버전 관리 · 핵심 런타임",
+    "categoryEn": "Git & Core Runtimes",
     "name": "uv (Python 초고속 가상환경/패키지 관리)",
     "nameEn": "uv (Fast Python Package & Venv Manager)",
     "description": "초고속 Python venv 및 패키지 설치 도구",
     "descriptionEn": "Extremely fast Python package installer and virtual environment manager",
-    "defaultChecked": true,
+    "defaultChecked": false,
     "type": "winget",
     "wingetIds": [
       "astral-sh.uv"
@@ -165,13 +227,15 @@
   },
   {
     "id": "nodejs",
-    "category": "3. 핵심 개발 언어 · Git",
-    "categoryEn": "3. Core Languages & Git",
+    "group": "언어 · 빌드 환경",
+    "groupEn": "Languages & Build",
+    "category": "버전 관리 · 핵심 런타임",
+    "categoryEn": "Git & Core Runtimes",
     "name": "Node.js (LTS)",
     "nameEn": "Node.js (LTS)",
     "description": "JavaScript/TypeScript 런타임 및 npm 글로벌 CLI 구동 환경",
     "descriptionEn": "JavaScript/TypeScript runtime and npm environment for global developer CLIs",
-    "defaultChecked": true,
+    "defaultChecked": false,
     "type": "winget",
     "wingetIds": [
       "OpenJS.NodeJS.LTS"
@@ -181,14 +245,85 @@
     ]
   },
   {
+    "id": "dotnet-sdk-8",
+    "group": "언어 · 빌드 환경",
+    "groupEn": "Languages & Build",
+    "category": "버전 관리 · 핵심 런타임",
+    "categoryEn": "Git & Core Runtimes",
+    "name": ".NET SDK 8 (LTS)",
+    "nameEn": ".NET SDK 8 (LTS)",
+    "description": "C# · Unity 스크립트 분석기(Roslyn) 및 .NET 빌드 필수 SDK",
+    "descriptionEn": "Essential .NET 8 LTS SDK for C# development, Unity Roslyn analyzers, and build tooling",
+    "defaultChecked": false,
+    "type": "winget",
+    "wingetIds": [
+      "Microsoft.DotNet.SDK.8"
+    ],
+    "detectPaths": [
+      "%ProgramFiles%\\dotnet\\sdk\\8.*"
+    ],
+    "detectRegistryPattern": "Microsoft \\.NET SDK 8\\."
+  },
+  {
+    "id": "pip-dev-core",
+    "group": "언어 · 빌드 환경",
+    "groupEn": "Languages & Build",
+    "category": "Python 패키지 번들",
+    "categoryEn": "Python pip Bundles",
+    "name": "Python 개발 기본 pip 패키지",
+    "nameEn": "Python Core Dev pip Bundle",
+    "description": "pytest, ruff(초고속 린터/포매터), mypy, ipython, virtualenv",
+    "descriptionEn": "pytest, ruff (fast linter/formatter), mypy, ipython, virtualenv",
+    "defaultChecked": false,
+    "type": "pip",
+    "pipPackages": [
+      "pytest",
+      "ruff",
+      "mypy",
+      "ipython",
+      "virtualenv"
+    ],
+    "detectPipPackages": [
+      "pytest",
+      "ruff"
+    ]
+  },
+  {
+    "id": "pip-eng-data",
+    "group": "언어 · 빌드 환경",
+    "groupEn": "Languages & Build",
+    "category": "Python 패키지 번들",
+    "categoryEn": "Python pip Bundles",
+    "name": "Python 엔지니어링 · 데이터 pip 패키지",
+    "nameEn": "Python Engineering & Data pip Bundle",
+    "description": "numpy, scipy, matplotlib, pandas, pyserial(시리얼 통신), requests",
+    "descriptionEn": "numpy, scipy, matplotlib, pandas, pyserial (MCU serial comms), requests",
+    "defaultChecked": false,
+    "type": "pip",
+    "pipPackages": [
+      "numpy",
+      "scipy",
+      "matplotlib",
+      "pandas",
+      "pyserial",
+      "requests"
+    ],
+    "detectPipPackages": [
+      "numpy",
+      "pyserial"
+    ]
+  },
+  {
     "id": "msys2-mingw",
-    "category": "4. C / C++ 컴파일러 · 빌드 도구",
-    "categoryEn": "4. C / C++ Compilers & Build Tools",
+    "group": "언어 · 빌드 환경",
+    "groupEn": "Languages & Build",
+    "category": "C / C++ 컴파일러 · 빌드",
+    "categoryEn": "C / C++ Toolchain",
     "name": "MSYS2 + MinGW-w64 (gcc, g++, gdb, make)",
     "nameEn": "MSYS2 + MinGW-w64 (gcc, g++, gdb, make)",
     "description": "노트북 경량 C/C++ 컴파일용 UCRT64 툴체인 자동 설치 및 PATH 등록",
     "descriptionEn": "Lightweight UCRT64 C/C++ toolchain installed via pacman and added to user PATH",
-    "defaultChecked": true,
+    "defaultChecked": false,
     "type": "msys2-toolchain",
     "wingetIds": [
       "MSYS2.MSYS2"
@@ -209,13 +344,15 @@
   },
   {
     "id": "cmake-ninja",
-    "category": "4. C / C++ 컴파일러 · 빌드 도구",
-    "categoryEn": "4. C / C++ Compilers & Build Tools",
+    "group": "언어 · 빌드 환경",
+    "groupEn": "Languages & Build",
+    "category": "C / C++ 컴파일러 · 빌드",
+    "categoryEn": "C / C++ Toolchain",
     "name": "CMake + Ninja",
     "nameEn": "CMake + Ninja",
     "description": "C/C++ 크로스플랫폼 표준 빌드 생성기 및 고속 빌드 시스템",
     "descriptionEn": "Cross-platform C/C++ build system generator paired with fast Ninja build runner",
-    "defaultChecked": true,
+    "defaultChecked": false,
     "type": "winget",
     "wingetIds": [
       "Kitware.CMake",
@@ -233,13 +370,15 @@
   },
   {
     "id": "llvm",
-    "category": "4. C / C++ 컴파일러 · 빌드 도구",
-    "categoryEn": "4. C / C++ Compilers & Build Tools",
+    "group": "언어 · 빌드 환경",
+    "groupEn": "Languages & Build",
+    "category": "C / C++ 컴파일러 · 빌드",
+    "categoryEn": "C / C++ Toolchain",
     "name": "LLVM / Clang (clang, clangd, clang-format)",
     "nameEn": "LLVM / Clang (clang, clangd, clang-format)",
     "description": "C/C++ 컴파일러, 정적 분석 서버(clangd) 및 코드 포매터",
     "descriptionEn": "LLVM C/C++ compiler suite, clangd language server, and clang-format tool",
-    "defaultChecked": true,
+    "defaultChecked": false,
     "type": "winget",
     "wingetIds": [
       "LLVM.LLVM"
@@ -253,29 +392,34 @@
   },
   {
     "id": "vs-community-cpp",
-    "category": "4. C / C++ 컴파일러 · 빌드 도구",
-    "categoryEn": "4. C / C++ Compilers & Build Tools",
-    "name": "Visual Studio Community (+ C++ 데스크톱 워크로드)",
-    "nameEn": "Visual Studio Community (+ Desktop C++ Workload)",
-    "description": "MSVC C/C++ 컴파일러 및 Windows SDK 자동 포함 설치 (시간 소요)",
-    "descriptionEn": "Full MSVC C/C++ compiler and Windows SDK workload automated install (takes time)",
-    "defaultChecked": true,
+    "group": "언어 · 빌드 환경",
+    "groupEn": "Languages & Build",
+    "category": "C / C++ 컴파일러 · 빌드",
+    "categoryEn": "C / C++ Toolchain",
+    "name": "Visual Studio Community — C++ 데스크톱 워크로드",
+    "nameEn": "Visual Studio Community — Desktop C++ Workload",
+    "description": "메인 IDE MSVC C/C++ 컴파일러 및 Windows SDK 워크로드 설치 (기존 VS 설치 시 워크로드만 자동 추가)",
+    "descriptionEn": "MSVC C/C++ compiler & Windows SDK workload for Visual Studio (auto-modifies if VS is already installed)",
+    "defaultChecked": false,
     "type": "winget",
     "wingetIds": [
       "Microsoft.VisualStudio.Community"
     ],
+    "vsWorkload": "Microsoft.VisualStudio.Workload.NativeDesktop",
     "overrideArgs": "--passive --norestart --wait --add Microsoft.VisualStudio.Workload.NativeDesktop --includeRecommended",
     "detectRegistryPattern": "Visual Studio Community"
   },
   {
     "id": "vscode",
-    "category": "5. AI 코딩 IDE · 에디터",
-    "categoryEn": "5. AI Coding IDEs & Editors",
+    "group": "AI 코딩 · 에디터",
+    "groupEn": "AI Coding & Editors",
+    "category": "코드 에디터 · AI IDE",
+    "categoryEn": "Editors & AI IDEs",
     "name": "Visual Studio Code",
     "nameEn": "Visual Studio Code",
-    "description": "노트북 코드 수정 및 Tailscale Remote-SSH 원격 개발용 에디터",
+    "description": "노트북 코드 수정 및 Tailscale Remote-SSH 원격 개발용 경량 에디터",
     "descriptionEn": "Lightweight code editor for local edits and Tailscale Remote-SSH development",
-    "defaultChecked": true,
+    "defaultChecked": false,
     "type": "winget",
     "wingetIds": [
       "Microsoft.VisualStudioCode"
@@ -286,180 +430,16 @@
     ]
   },
   {
-    "id": "antigravity-app",
-    "category": "5. AI 코딩 IDE · 에디터",
-    "categoryEn": "5. AI Coding IDEs & Editors",
-    "name": "Google Antigravity",
-    "nameEn": "Google Antigravity",
-    "description": "Google AI-first 개발 플랫폼 데스크톱 앱/IDE",
-    "descriptionEn": "Google AI-first agentic development desktop application and IDE",
-    "defaultChecked": true,
-    "type": "winget",
-    "wingetIds": [
-      "Google.Antigravity"
-    ],
-    "detectPaths": [
-      "%LOCALAPPDATA%\\Programs\\Antigravity\\Antigravity.exe",
-      "%ProgramFiles%\\Antigravity\\Antigravity.exe"
-    ]
-  },
-  {
-    "id": "orca",
-    "category": "5. AI 코딩 IDE · 에디터",
-    "categoryEn": "5. AI Coding IDEs & Editors",
-    "name": "Orca (Stably AI)",
-    "nameEn": "Orca (Stably AI)",
-    "description": "Tailscale 연동 병렬 AI 코딩 에이전트 데스크톱 IDE",
-    "descriptionEn": "Parallel AI coding agent desktop workspace supporting Tailscale remote connections",
-    "defaultChecked": true,
-    "type": "winget",
-    "wingetIds": [
-      "StablyAI.Orca"
-    ],
-    "detectPaths": [
-      "%LOCALAPPDATA%\\Programs\\orca\\Orca.exe"
-    ]
-  },
-  {
-    "id": "agy-cli",
-    "category": "6. AI 코딩 CLI 도구",
-    "categoryEn": "6. AI Coding CLI Tools",
-    "name": "Antigravity CLI (agy)",
-    "nameEn": "Antigravity CLI (agy)",
-    "description": "터미널용 Google Antigravity 에이전트 CLI",
-    "descriptionEn": "Google Antigravity agentic CLI for terminal workflows",
-    "defaultChecked": true,
-    "type": "winget",
-    "wingetIds": [
-      "Google.AntigravityCLI"
-    ],
-    "fallbackAction": "antigravity-official-cli",
-    "postPathAdd": [
-      "%LOCALAPPDATA%\\agy\\bin"
-    ],
-    "detectCommands": [
-      "agy"
-    ],
-    "detectPaths": [
-      "%LOCALAPPDATA%\\agy\\bin\\agy.exe"
-    ]
-  },
-  {
-    "id": "claude-cli",
-    "category": "6. AI 코딩 CLI 도구",
-    "categoryEn": "6. AI Coding CLI Tools",
-    "name": "Claude Code CLI (claude)",
-    "nameEn": "Claude Code CLI (claude)",
-    "description": "터미널용 Anthropic Claude Code 에이전트 CLI",
-    "descriptionEn": "Anthropic Claude Code agentic terminal CLI",
-    "defaultChecked": true,
-    "type": "winget",
-    "wingetIds": [
-      "Anthropic.ClaudeCode"
-    ],
-    "fallbackNpmPackage": "@anthropic-ai/claude-code",
-    "detectCommands": [
-      "claude"
-    ],
-    "detectPaths": [
-      "%APPDATA%\\npm\\claude.cmd"
-    ]
-  },
-  {
-    "id": "copilot-cli",
-    "category": "6. AI 코딩 CLI 도구",
-    "categoryEn": "6. AI Coding CLI Tools",
-    "name": "GitHub Copilot CLI (copilot)",
-    "nameEn": "GitHub Copilot CLI (copilot)",
-    "description": "터미널용 GitHub Copilot 에이전트 CLI",
-    "descriptionEn": "GitHub Copilot agentic CLI for terminal development",
-    "defaultChecked": true,
-    "type": "winget",
-    "wingetIds": [
-      "GitHub.Copilot"
-    ],
-    "fallbackNpmPackage": "@github/copilot",
-    "detectCommands": [
-      "copilot"
-    ],
-    "detectPaths": [
-      "%APPDATA%\\npm\\copilot.cmd"
-    ]
-  },
-  {
-    "id": "gh-cli",
-    "category": "6. AI 코딩 CLI 도구",
-    "categoryEn": "6. AI Coding CLI Tools",
-    "name": "GitHub CLI (gh)",
-    "nameEn": "GitHub CLI (gh)",
-    "description": "GitHub 로그인 인증, PR/이슈 관리 및 Copilot 연동",
-    "descriptionEn": "Official GitHub CLI for authentication, PR/issue workflows, and Copilot integration",
-    "defaultChecked": true,
-    "type": "winget",
-    "wingetIds": [
-      "GitHub.cli"
-    ],
-    "detectCommands": [
-      "gh"
-    ],
-    "detectPaths": [
-      "%ProgramFiles%\\GitHub CLI\\gh.exe"
-    ]
-  },
-  {
-    "id": "pip-dev-core",
-    "category": "7. 개발 패키지 · VS Code 확장 · 전공 툴",
-    "categoryEn": "7. Dev Packages, Extensions & Domain Tools",
-    "name": "Python 개발 기본 pip 패키지",
-    "nameEn": "Python Core Dev pip Bundle",
-    "description": "pytest, ruff(초고속 린터/포매터), mypy, ipython, virtualenv",
-    "descriptionEn": "pytest, ruff (fast linter/formatter), mypy, ipython, virtualenv",
-    "defaultChecked": true,
-    "type": "pip",
-    "pipPackages": [
-      "pytest",
-      "ruff",
-      "mypy",
-      "ipython",
-      "virtualenv"
-    ],
-    "detectPipPackages": [
-      "pytest",
-      "ruff"
-    ]
-  },
-  {
-    "id": "pip-eng-data",
-    "category": "7. 개발 패키지 · VS Code 확장 · 전공 툴",
-    "categoryEn": "7. Dev Packages, Extensions & Domain Tools",
-    "name": "Python 엔지니어링 · 데이터 pip 패키지",
-    "nameEn": "Python Engineering & Data pip Bundle",
-    "description": "numpy, scipy, matplotlib, pandas, pyserial(시리얼 통신), requests",
-    "descriptionEn": "numpy, scipy, matplotlib, pandas, pyserial (MCU serial comms), requests",
-    "defaultChecked": true,
-    "type": "pip",
-    "pipPackages": [
-      "numpy",
-      "scipy",
-      "matplotlib",
-      "pandas",
-      "pyserial",
-      "requests"
-    ],
-    "detectPipPackages": [
-      "numpy",
-      "pyserial"
-    ]
-  },
-  {
     "id": "vscode-extensions",
-    "category": "7. 개발 패키지 · VS Code 확장 · 전공 툴",
-    "categoryEn": "7. Dev Packages, Extensions & Domain Tools",
+    "group": "AI 코딩 · 에디터",
+    "groupEn": "AI Coding & Editors",
+    "category": "코드 에디터 · AI IDE",
+    "categoryEn": "Editors & AI IDEs",
     "name": "VS Code 필수 확장 자동 설치 (7종)",
     "nameEn": "VS Code Essential Extensions (7 Pack)",
     "description": "Remote-SSH(Tailscale 원격), C/C++, CMake, Python/Pylance, Claude, Gemini",
     "descriptionEn": "Remote-SSH (Tailscale), C/C++ Pack, CMake Tools, Python/Pylance, Claude, Gemini",
-    "defaultChecked": true,
+    "defaultChecked": false,
     "type": "vscode-ext",
     "extensions": [
       "ms-vscode-remote.remote-ssh",
@@ -477,14 +457,232 @@
     ]
   },
   {
+    "id": "antigravity-app",
+    "group": "AI 코딩 · 에디터",
+    "groupEn": "AI Coding & Editors",
+    "category": "코드 에디터 · AI IDE",
+    "categoryEn": "Editors & AI IDEs",
+    "name": "Google Antigravity",
+    "nameEn": "Google Antigravity",
+    "description": "Google AI-first 개발 플랫폼 데스크톱 앱/IDE",
+    "descriptionEn": "Google AI-first agentic development desktop application and IDE",
+    "defaultChecked": false,
+    "type": "winget",
+    "wingetIds": [
+      "Google.Antigravity"
+    ],
+    "detectPaths": [
+      "%LOCALAPPDATA%\\Programs\\Antigravity\\Antigravity.exe",
+      "%ProgramFiles%\\Antigravity\\Antigravity.exe"
+    ]
+  },
+  {
+    "id": "orca",
+    "group": "AI 코딩 · 에디터",
+    "groupEn": "AI Coding & Editors",
+    "category": "코드 에디터 · AI IDE",
+    "categoryEn": "Editors & AI IDEs",
+    "name": "Orca (Stably AI)",
+    "nameEn": "Orca (Stably AI)",
+    "description": "Tailscale 연동 병렬 AI 코딩 에이전트 데스크톱 IDE",
+    "descriptionEn": "Parallel AI coding agent desktop workspace supporting Tailscale remote connections",
+    "defaultChecked": false,
+    "type": "winget",
+    "wingetIds": [
+      "StablyAI.Orca"
+    ],
+    "detectPaths": [
+      "%LOCALAPPDATA%\\Programs\\orca\\Orca.exe"
+    ]
+  },
+  {
+    "id": "agy-cli",
+    "group": "AI 코딩 · 에디터",
+    "groupEn": "AI Coding & Editors",
+    "category": "AI 코딩 · Git CLI",
+    "categoryEn": "AI & Git CLIs",
+    "name": "Antigravity CLI (agy)",
+    "nameEn": "Antigravity CLI (agy)",
+    "description": "터미널용 Google Antigravity 에이전트 CLI",
+    "descriptionEn": "Google Antigravity agentic CLI for terminal workflows",
+    "defaultChecked": false,
+    "type": "winget",
+    "wingetIds": [
+      "Google.AntigravityCLI"
+    ],
+    "fallbackAction": "antigravity-official-cli",
+    "postPathAdd": [
+      "%LOCALAPPDATA%\\agy\\bin"
+    ],
+    "detectCommands": [
+      "agy"
+    ],
+    "detectPaths": [
+      "%LOCALAPPDATA%\\agy\\bin\\agy.exe"
+    ]
+  },
+  {
+    "id": "claude-cli",
+    "group": "AI 코딩 · 에디터",
+    "groupEn": "AI Coding & Editors",
+    "category": "AI 코딩 · Git CLI",
+    "categoryEn": "AI & Git CLIs",
+    "name": "Claude Code CLI (claude)",
+    "nameEn": "Claude Code CLI (claude)",
+    "description": "터미널용 Anthropic Claude Code 에이전트 CLI",
+    "descriptionEn": "Anthropic Claude Code agentic terminal CLI",
+    "defaultChecked": false,
+    "type": "winget",
+    "wingetIds": [
+      "Anthropic.ClaudeCode"
+    ],
+    "fallbackNpmPackage": "@anthropic-ai/claude-code",
+    "detectCommands": [
+      "claude"
+    ],
+    "detectPaths": [
+      "%APPDATA%\\npm\\claude.cmd"
+    ]
+  },
+  {
+    "id": "copilot-cli",
+    "group": "AI 코딩 · 에디터",
+    "groupEn": "AI Coding & Editors",
+    "category": "AI 코딩 · Git CLI",
+    "categoryEn": "AI & Git CLIs",
+    "name": "GitHub Copilot CLI (copilot)",
+    "nameEn": "GitHub Copilot CLI (copilot)",
+    "description": "터미널용 GitHub Copilot 에이전트 CLI",
+    "descriptionEn": "GitHub Copilot agentic CLI for terminal development",
+    "defaultChecked": false,
+    "type": "winget",
+    "wingetIds": [
+      "GitHub.Copilot"
+    ],
+    "fallbackNpmPackage": "@github/copilot",
+    "detectCommands": [
+      "copilot"
+    ],
+    "detectPaths": [
+      "%APPDATA%\\npm\\copilot.cmd"
+    ]
+  },
+  {
+    "id": "gh-cli",
+    "group": "AI 코딩 · 에디터",
+    "groupEn": "AI Coding & Editors",
+    "category": "AI 코딩 · Git CLI",
+    "categoryEn": "AI & Git CLIs",
+    "name": "GitHub CLI (gh)",
+    "nameEn": "GitHub CLI (gh)",
+    "description": "GitHub 로그인 인증, PR/이슈 관리 및 Copilot 연동",
+    "descriptionEn": "Official GitHub CLI for authentication, PR/issue workflows, and Copilot integration",
+    "defaultChecked": false,
+    "type": "winget",
+    "wingetIds": [
+      "GitHub.cli"
+    ],
+    "detectCommands": [
+      "gh"
+    ],
+    "detectPaths": [
+      "%ProgramFiles%\\GitHub CLI\\gh.exe"
+    ]
+  },
+  {
+    "id": "unity-hub",
+    "group": "게임 개발 · 전공 툴",
+    "groupEn": "Game Dev & Specialized",
+    "category": "게임 개발 · Unity",
+    "categoryEn": "Game Dev · Unity",
+    "name": "Unity Hub",
+    "nameEn": "Unity Hub",
+    "description": "Unity 계정·라이선스 인증 및 Unity 6.3 LTS + Universal 3D(URP) 템플릿·빌드 모듈 관리 허브",
+    "descriptionEn": "Official hub for Unity licensing, Unity 6.3 LTS + Universal 3D (URP) templates, build modules & projects",
+    "defaultChecked": false,
+    "type": "winget",
+    "wingetIds": [
+      "Unity.UnityHub"
+    ],
+    "detectPaths": [
+      "%ProgramFiles%\\Unity Hub\\Unity Hub.exe",
+      "%LOCALAPPDATA%\\Programs\\Unity Hub\\Unity Hub.exe"
+    ],
+    "detectRegistryPattern": "^Unity Hub"
+  },
+  {
+    "id": "unity-6-3-lts",
+    "group": "게임 개발 · 전공 툴",
+    "groupEn": "Game Dev & Specialized",
+    "category": "게임 개발 · Unity",
+    "categoryEn": "Game Dev · Unity",
+    "name": "Unity 6.3 LTS 에디터 (6000.3 · Universal 3D / URP)",
+    "nameEn": "Unity 6.3 LTS Editor (6000.3 · Universal 3D / URP)",
+    "description": "Unity 6.3 LTS(6000.3) 엔진 직접 설치 — Universal 3D(URP) 기본 지원 (플랫폼 모듈 맞춤 설치는 Unity Hub 권장)",
+    "descriptionEn": "Direct install of Unity 6.3 LTS (6000.3) supporting Universal 3D (URP) out of the box (use Unity Hub for platform modules)",
+    "defaultChecked": false,
+    "type": "winget",
+    "wingetIds": [
+      "Unity.Unity.6000"
+    ],
+    "detectPaths": [
+      "%ProgramFiles%\\Unity\\Hub\\Editor\\6000.3*\\Editor\\Unity.exe",
+      "%ProgramFiles%\\Unity 6000.3*\\Editor\\Unity.exe"
+    ],
+    "detectRegistryPattern": "^Unity 6000\\.3"
+  },
+  {
+    "id": "vs-community-unity",
+    "group": "게임 개발 · 전공 툴",
+    "groupEn": "Game Dev & Specialized",
+    "category": "게임 개발 · Unity",
+    "categoryEn": "Game Dev · Unity",
+    "name": "Visual Studio Community — Unity 게임 개발 워크로드 (메인 IDE)",
+    "nameEn": "Visual Studio Community — Game Dev with Unity Workload (Main IDE)",
+    "description": "메인 IDE용 Visual Studio Tools for Unity 공식 플러그인 (C# 스크립팅 · 에디터 디버거 · ShaderLab/HLSL 지원)",
+    "descriptionEn": "Official Visual Studio Tools for Unity plugin workload for your main IDE (C#, Unity debugger, ShaderLab/HLSL)",
+    "defaultChecked": false,
+    "type": "winget",
+    "wingetIds": [
+      "Microsoft.VisualStudio.Community"
+    ],
+    "vsWorkload": "Microsoft.VisualStudio.Workload.ManagedGame",
+    "overrideArgs": "--passive --norestart --wait --add Microsoft.VisualStudio.Workload.ManagedGame --includeRecommended",
+    "detectRegistryPattern": "Visual Studio Community"
+  },
+  {
+    "id": "vscode-unity-ext",
+    "group": "게임 개발 · 전공 툴",
+    "groupEn": "Game Dev & Specialized",
+    "category": "게임 개발 · Unity",
+    "categoryEn": "Game Dev · Unity",
+    "name": "VS Code Unity 보조 플러그인 팩 (C# Dev Kit · Unity)",
+    "nameEn": "VS Code Unity Companion Plugins (C# Dev Kit · Unity)",
+    "description": "노트북 경량 편집용 Microsoft 공식 Unity for VS Code · C# Dev Kit · C# 확장 3종 (필요 시 선택)",
+    "descriptionEn": "Optional lightweight Unity for VS Code, C# Dev Kit & C# extension bundle alongside Visual Studio Community",
+    "defaultChecked": false,
+    "type": "vscode-ext",
+    "extensions": [
+      "ms-dotnettools.csharp",
+      "ms-dotnettools.csdevkit",
+      "VisualStudioToolsForUnity.vstuc"
+    ],
+    "detectVscodeExtensions": [
+      "VisualStudioToolsForUnity.vstuc",
+      "ms-dotnettools.csdevkit"
+    ]
+  },
+  {
     "id": "easydsp",
-    "category": "7. 개발 패키지 · VS Code 확장 · 전공 툴",
-    "categoryEn": "7. Dev Packages, Extensions & Domain Tools",
+    "group": "게임 개발 · 전공 툴",
+    "groupEn": "Game Dev & Specialized",
+    "category": "임베디드 · 하드웨어",
+    "categoryEn": "Embedded & Hardware",
     "name": "easyDSP (MCU 디버깅 툴)",
     "nameEn": "easyDSP (MCU Debugging Tool)",
     "description": "installers 폴더 내 설치파일 자동 실행 (없을 시 공식 다운로드 페이지 오픈)",
     "descriptionEn": "Runs local installer from installers folder (or opens official download page)",
-    "defaultChecked": true,
+    "defaultChecked": false,
     "type": "local-or-url",
     "filePattern": "*easyDSP*",
     "url": "https://www.easydsp.com",
@@ -493,23 +691,5 @@
       "%ProgramFiles(x86)%\\easyDSP"
     ],
     "detectRegistryPattern": "easyDSP"
-  },
-  {
-    "id": "vmware-workstation",
-    "category": "7. 개발 패키지 · VS Code 확장 · 전공 툴",
-    "categoryEn": "7. Dev Packages, Extensions & Domain Tools",
-    "name": "VMware Workstation Pro",
-    "nameEn": "VMware Workstation Pro",
-    "description": "installers 폴더 내 설치파일 자동 실행 (없을 시 공식 다운로드 페이지 오픈 · Windows ISO 별도)",
-    "descriptionEn": "Runs local installer from installers folder or opens official page (Windows ISO separate)",
-    "defaultChecked": true,
-    "type": "local-or-url",
-    "filePattern": "*VMware-workstation*",
-    "url": "https://www.vmware.com/products/desktop-hypervisor/workstation-and-fusion",
-    "detectPaths": [
-      "%ProgramFiles(x86)%\\VMware\\VMware Workstation\\vmware.exe",
-      "%ProgramFiles%\\VMware\\VMware Workstation\\vmware.exe"
-    ],
-    "detectRegistryPattern": "VMware Workstation"
   }
 ]
