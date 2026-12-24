@@ -459,8 +459,8 @@ namespace BootBox
             {
                 SupportGroup = "WINGET";
                 TypeBadge = (t == "msys2-toolchain")
-                    ? "✓ winget · pacman"
-                    : AppLang.T("✓ winget 지원", "✓ winget");
+                    ? "winget · pacman"
+                    : AppLang.T("winget 지원", "winget");
                 TypeBadgeBg = ThemeBrushes.WingetBadgeBg;
                 TypeBadgeBorder = ThemeBrushes.WingetBadgeBorder;
                 TypeBadgeFg = ThemeBrushes.WingetBadgeFg;
@@ -475,7 +475,7 @@ namespace BootBox
             else if (t == "local-or-url")
             {
                 SupportGroup = "NON_WINGET";
-                TypeBadge = AppLang.T("⚠ winget 미지원 · 수동/웹", "⚠ Manual / Web");
+                TypeBadge = AppLang.T("⚠ 수동 · 웹", "⚠ Manual / Web");
                 TypeBadgeBg = ThemeBrushes.ManualBadgeBg;
                 TypeBadgeBorder = ThemeBrushes.ManualBadgeBorder;
                 TypeBadgeFg = ThemeBrushes.ManualBadgeFg;
@@ -1679,14 +1679,14 @@ namespace BootBox
                 <!-- Right Pill Badges -->
                 <StackPanel Grid.Column='2' Orientation='Horizontal' VerticalAlignment='Center'>
                   <!-- Method / winget Support Pill -->
-                  <Border Background='{Binding TypeBadgeBg}' BorderBrush='{Binding TypeBadgeBorder}' ToolTip='{Binding BadgeTooltip}' BorderThickness='1' CornerRadius='11' Padding='9,3' Margin='0,0,8,0' VerticalAlignment='Center'>
-                    <TextBlock Text='{Binding TypeBadge}' FontSize='11' Foreground='{Binding TypeBadgeFg}' FontWeight='SemiBold'/>
+                  <Border Background='{Binding TypeBadgeBg}' BorderBrush='{Binding TypeBadgeBorder}' ToolTip='{Binding BadgeTooltip}' BorderThickness='1' CornerRadius='12' Width='120' Height='24' Margin='0,0,8,0' VerticalAlignment='Center'>
+                    <TextBlock Text='{Binding TypeBadge}' FontSize='11' Foreground='{Binding TypeBadgeFg}' FontWeight='SemiBold' HorizontalAlignment='Center' VerticalAlignment='Center' TextTrimming='CharacterEllipsis'/>
                   </Border>
                   <!-- Status Pill -->
-                  <Border Background='{Binding StatusBg}' CornerRadius='11' Padding='10,3' MinWidth='78' VerticalAlignment='Center'>
+                  <Border Background='{Binding StatusBg}' CornerRadius='12' Width='104' Height='24' ToolTip='{Binding StatusText}' VerticalAlignment='Center'>
                     <StackPanel Orientation='Horizontal' HorizontalAlignment='Center' VerticalAlignment='Center'>
                       <Ellipse Width='6' Height='6' Fill='{Binding StatusDot}' Margin='0,0,6,0' VerticalAlignment='Center'/>
-                      <TextBlock Text='{Binding StatusText}' FontSize='11.2' FontWeight='SemiBold' Foreground='{Binding StatusFg}' VerticalAlignment='Center'/>
+                      <TextBlock Text='{Binding StatusText}' FontSize='11.2' FontWeight='SemiBold' Foreground='{Binding StatusFg}' MaxWidth='84' TextTrimming='CharacterEllipsis' VerticalAlignment='Center'/>
                     </StackPanel>
                   </Border>
                 </StackPanel>
@@ -1731,11 +1731,11 @@ namespace BootBox
         <!-- Brand Logo + Collapse Sidebar Button -->
         <Grid Grid.Row='0' Margin='2,0,0,18'>
           <Grid.ColumnDefinitions>
-            <ColumnDefinition Width='Auto'/>
+            <ColumnDefinition Width='48'/>
             <ColumnDefinition Width='*'/>
             <ColumnDefinition Width='Auto'/>
           </Grid.ColumnDefinitions>
-          <Border Grid.Column='0' Width='36' Height='36' CornerRadius='9' Margin='0,0,10,0' BorderBrush='#525252' BorderThickness='1'>
+          <Border Grid.Column='0' Width='36' Height='36' CornerRadius='9' HorizontalAlignment='Left' BorderBrush='#525252' BorderThickness='1'>
             <Border.Background>
               <LinearGradientBrush StartPoint='0,0' EndPoint='1,1'>
                 <GradientStop Color='#3A3A3C' Offset='0'/>
@@ -1773,8 +1773,8 @@ namespace BootBox
                               </Grid.ColumnDefinitions>
                               <Border x:Name='subMarker' Grid.Column='0' Width='2.5' Height='13' CornerRadius='1.2' Background='#4B4E58' Margin='2,0,8,0' Visibility='Collapsed' VerticalAlignment='Center'/>
                               <TextBlock x:Name='navTxt' Grid.Column='1' Text='{Binding Label}' FontSize='12.3' Foreground='#B4B7C0' VerticalAlignment='Center' TextTrimming='CharacterEllipsis'/>
-                              <Border x:Name='cntBd' Grid.Column='2' Background='#343434' CornerRadius='9' Padding='7,1' Margin='6,0,0,0' VerticalAlignment='Center'>
-                                <TextBlock x:Name='cntTxt' Text='{Binding Count}' FontSize='10.6' FontWeight='SemiBold' Foreground='#8E8E8E'/>
+                              <Border x:Name='cntBd' Grid.Column='2' Background='#343434' CornerRadius='10' Width='28' Height='20' Margin='8,0,0,0' VerticalAlignment='Center'>
+                                <TextBlock x:Name='cntTxt' Text='{Binding Count}' FontSize='10.6' FontWeight='SemiBold' Foreground='#8E8E8E' HorizontalAlignment='Center' VerticalAlignment='Center'/>
                               </Border>
                             </Grid>
                           </Border>
@@ -1831,8 +1831,8 @@ namespace BootBox
                                     <ColumnDefinition Width='Auto'/>
                                   </Grid.ColumnDefinitions>
                                   <TextBlock x:Name='grpTxt' Grid.Column='0' Text='{Binding Label}' FontSize='11.6' FontWeight='Bold' Foreground='#9DA1AE' VerticalAlignment='Center' TextTrimming='CharacterEllipsis'/>
-                                  <Border x:Name='grpCntBd' Grid.Column='1' Background='#323232' CornerRadius='8' Padding='6,0.5' Margin='6,0,0,0' VerticalAlignment='Center'>
-                                    <TextBlock x:Name='grpCntTxt' Text='{Binding Count}' FontSize='10.3' FontWeight='SemiBold' Foreground='#888C98'/>
+                                  <Border x:Name='grpCntBd' Grid.Column='1' Background='#323232' CornerRadius='10' Width='28' Height='20' Margin='8,0,0,0' VerticalAlignment='Center'>
+                                    <TextBlock x:Name='grpCntTxt' Text='{Binding Count}' FontSize='10.3' FontWeight='SemiBold' Foreground='#888C98' HorizontalAlignment='Center' VerticalAlignment='Center'/>
                                   </Border>
                                 </Grid>
                               </Border>
