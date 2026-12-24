@@ -1726,14 +1726,14 @@ namespace BootBox
                 <StackPanel Grid.Column='2' VerticalAlignment='Center'>
                 <StackPanel Orientation='Horizontal'>
                   <!-- Method / winget Support Pill -->
-                  <Border Background='{Binding TypeBadgeBg}' BorderBrush='{Binding TypeBadgeBorder}' ToolTip='{Binding BadgeTooltip}' BorderThickness='1' CornerRadius='12' Width='120' Height='24' Margin='0,0,8,0' VerticalAlignment='Center'>
+                  <Border Background='{Binding TypeBadgeBg}' BorderBrush='{Binding TypeBadgeBorder}' ToolTip='{Binding BadgeTooltip}' ToolTipService.ShowOnDisabled='True' BorderThickness='1' CornerRadius='12' Width='120' Height='24' Margin='0,0,8,0' VerticalAlignment='Center'>
                     <TextBlock Text='{Binding TypeBadge}' FontSize='11' Foreground='{Binding TypeBadgeFg}' FontWeight='SemiBold' HorizontalAlignment='Center' VerticalAlignment='Center' TextTrimming='CharacterEllipsis'/>
                   </Border>
                   <!-- Status Pill -->
-                  <Border Background='{Binding StatusBg}' CornerRadius='12' Width='104' Height='24' ToolTip='{Binding StatusText}' VerticalAlignment='Center'>
-                    <StackPanel Orientation='Horizontal' HorizontalAlignment='Center' VerticalAlignment='Center'>
+                  <Border Background='{Binding StatusBg}' CornerRadius='12' Width='104' Height='24' ToolTip='{Binding StatusText}' ToolTipService.ShowOnDisabled='True' VerticalAlignment='Center'>
+                    <StackPanel Orientation='Horizontal' HorizontalAlignment='Left' Margin='9,0,0,0' VerticalAlignment='Center'>
                       <Ellipse Width='6' Height='6' Fill='{Binding StatusDot}' Margin='0,0,6,0' VerticalAlignment='Center'/>
-                      <TextBlock Text='{Binding StatusText}' FontSize='11.2' FontWeight='SemiBold' Foreground='{Binding StatusFg}' MaxWidth='84' TextTrimming='CharacterEllipsis' VerticalAlignment='Center'/>
+                      <TextBlock Text='{Binding StatusText}' FontSize='11.2' FontWeight='SemiBold' Foreground='{Binding StatusFg}' MaxWidth='80' TextTrimming='CharacterEllipsis' VerticalAlignment='Center'/>
                     </StackPanel>
                   </Border>
                 </StackPanel>
@@ -1752,6 +1752,9 @@ namespace BootBox
               <Trigger Property='IsMouseOver' Value='True'>
                 <Setter TargetName='cardBd' Property='Background' Value='#3D404A'/>
                 <Setter TargetName='cardBd' Property='BorderBrush' Value='#787D8C'/>
+              </Trigger>
+              <Trigger Property='IsEnabled' Value='False'>
+                <Setter TargetName='chkBox' Property='Opacity' Value='0.42'/>
               </Trigger>
             </ControlTemplate.Triggers>
           </ControlTemplate>
@@ -4246,7 +4249,8 @@ namespace BootBox
 
                 string pkgs = string.Join(" ", validPacman.ToArray());
                 AppendLog("Installing the C/C++ toolchain with MSYS2 pacman: " + pkgs);
-                int pc = RunAsStandardUser(msysBash, "-lc \"pacman -Sy --noconfirm --needed " + pkgs + "\"");
+                // pacman은 Windows 언어를 따르므로 영어로 고정한다
+                int pc = RunAsStandardUser(msysBash, "-lc \"LC_ALL=C.UTF-8 pacman -Sy --noconfirm --needed " + pkgs + "\"");
                 if (pc != 0) return new StepResult(false, string.Format("pacman 오류({0})", pc), string.Format("pacman error({0})", pc));
 
                 if (item.PostPathAdd != null && !_dryRun)
@@ -4574,6 +4578,7 @@ namespace BootBox
         private void SetControlsEnabled(bool enabled)
         {
             _btnStart.IsEnabled = enabled;
+            _cardList.IsEnabled = enabled; // 설치 목록은 시작할 때 정해져, 도중에 바꿔도 반영되지 않는다
             if (_chkMasterSelect != null) _chkMasterSelect.IsEnabled = enabled && _visibleCards.Count > 0;
             _btnRefresh.IsEnabled = enabled;
             _btnEditJson.IsEnabled = enabled;
@@ -4997,6 +5002,13 @@ namespace BootBox
             }
             for (int idx = 0; idx < _allCards.Count; idx++) _allCards[idx].IsChecked = savedChecks[idx];
             UpdateSelectedCount();
+            SetControlsEnabled(false);
+            bool cardsLocked = !_cardList.IsEnabled;
+            SetControlsEnabled(true);
+            if (!cardsLocked || !_cardList.IsEnabled)
+            {
+                throw new InvalidOperationException("Card lock during install self-test failed.");
+            }
 
             // 3) 미설치만 보기 상단 필터 버튼 검증
             int expectedMissing = _allCards.Count - installed;
