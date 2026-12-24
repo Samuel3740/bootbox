@@ -17,6 +17,8 @@ using System.Windows.Markup;
 using System.Windows.Media;
 using Microsoft.Win32;
 
+[assembly: AssemblyTitle("BootBox Setup")]
+
 namespace BootBoxSetup
 {
     public static class NativeDwm
@@ -1522,7 +1524,7 @@ namespace BootBoxSetup
             {
                 if (key == null) return;
                 key.SetValue("DisplayName", "BootBox", RegistryValueKind.String);
-                key.SetValue("DisplayVersion", "1.0.0", RegistryValueKind.String);
+                key.SetValue("DisplayVersion", Assembly.GetExecutingAssembly().GetName().Version.ToString(3), RegistryValueKind.String);
                 key.SetValue("Publisher", "BootBox", RegistryValueKind.String);
                 key.SetValue("DisplayIcon", mainExe + ",0", RegistryValueKind.String);
                 key.SetValue("InstallLocation", installDir, RegistryValueKind.String);

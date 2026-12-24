@@ -80,7 +80,7 @@ namespace BootBoxShared
         public static void RemoveProgramFiles(string dir, bool keepUninstaller)
         {
             if (!IsCatalogEdited(dir)) DeleteFile(Path.Combine(dir, "apps.json"));
-            foreach (string name in new string[] { "BootBox.exe", "bootbox.ico", "README.md", "README.txt", HashFile })
+            foreach (string name in new string[] { "BootBox.exe", "bootbox.ico", "README.md", "README.ko.md", "README.txt", HashFile })
             {
                 DeleteFile(Path.Combine(dir, name));
             }

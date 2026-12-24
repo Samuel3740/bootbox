@@ -24,6 +24,8 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using Microsoft.Win32;
 
+[assembly: System.Reflection.AssemblyTitle("BootBox")]
+
 namespace BootBox
 {
     public static class AppLang
@@ -297,6 +299,7 @@ namespace BootBox
         [DataMember(Name = "defaultChecked")] public bool DefaultChecked;
         [DataMember(Name = "type")] public string Type;
         [DataMember(Name = "wingetIds")] public string[] WingetIds;
+        [DataMember(Name = "wingetVersion")] public string WingetVersion;
         [DataMember(Name = "vsWorkload")] public string VsWorkload;
         [DataMember(Name = "overrideArgs")] public string OverrideArgs;
         [DataMember(Name = "fallbackNpmPackage")] public string FallbackNpmPackage;
@@ -679,6 +682,8 @@ namespace BootBox
     {
         public bool Success;
         public string StatusText;
+        // 설치 파일/페이지를 열기만 해서 사용자가 직접 설치를 마쳐야 하는 상태
+        public bool NeedsManualSetup;
         public StepResult(bool success, string statusText)
         {
             Success = success;
@@ -2488,8 +2493,24 @@ namespace BootBox
                     {
                         if (!_activeChildProcess.HasExited)
                         {
-                            _activeChildProcess.Kill();
+                            // winget 등이 띄운 하위 설치 프로그램까지 함께 종료
+                            ProcessStartInfo psi = new ProcessStartInfo(
+                                Path.Combine(Environment.SystemDirectory, "taskkill.exe"),
+                                "/PID " + _activeChildProcess.Id + " /T /F"
+                            );
+                            psi.WorkingDirectory = Environment.SystemDirectory;
+                            psi.UseShellExecute = false;
+                            psi.CreateNoWindow = true;
+                            using (Process killer = Process.Start(psi))
+                            {
+                                killer.WaitForExit(5000);
+                            }
                         }
+                    }
+                    catch { }
+                    try
+                    {
+                        if (!_activeChildProcess.HasExited) _activeChildProcess.Kill();
                     }
                     catch { }
                 }
@@ -2800,6 +2821,8 @@ namespace BootBox
                         throw new InvalidOperationException(AppLang.T("허용되지 않는 wingetIds 형식입니다: ", "Invalid wingetIds format: ") + id);
                 }
             }
+            if (!string.IsNullOrWhiteSpace(it.WingetVersion) && !SecurityValidator.IsSafePackageId(it.WingetVersion))
+                throw new InvalidOperationException(AppLang.T("허용되지 않는 wingetVersion 형식입니다: ", "Invalid wingetVersion format: ") + it.WingetVersion);
             if (!SecurityValidator.IsSafeOverrideArgs(it.OverrideArgs))
                 throw new InvalidOperationException(AppLang.T("허용되지 않는 overrideArgs 형식입니다: ", "Invalid overrideArgs format: ") + (it.Id ?? it.Name));
             if (!string.IsNullOrEmpty(it.VsWorkload) && !SecurityValidator.IsSafePackageId(it.VsWorkload))
@@ -3714,9 +3737,10 @@ namespace BootBox
             }
         }
 
-        private StepResult RunWingetPackage(string wingetExe, string packageId, string overrideArgs)
+        private StepResult RunWingetPackage(string wingetExe, string packageId, string version, string overrideArgs)
         {
-            if (!SecurityValidator.IsSafePackageId(packageId))
+            if (!SecurityValidator.IsSafePackageId(packageId) ||
+                (!string.IsNullOrWhiteSpace(version) && !SecurityValidator.IsSafePackageId(version)))
             {
                 AppendLog(AppLang.T("보안 차단: 허용되지 않는 winget 패키지 ID 형식입니다: ", "Blocked: invalid winget package ID format: ") + packageId);
                 return new StepResult(false, AppLang.T("보안 차단", "Blocked"));
@@ -3729,6 +3753,10 @@ namespace BootBox
 
             StringBuilder sb = new StringBuilder();
             sb.AppendFormat("install --exact --id \"{0}\" --source winget --accept-package-agreements --accept-source-agreements --disable-interactivity", packageId);
+            if (!string.IsNullOrWhiteSpace(version))
+            {
+                sb.AppendFormat(" --version \"{0}\"", version);
+            }
             if (!string.IsNullOrWhiteSpace(overrideArgs))
             {
                 sb.AppendFormat(" --override \"{0}\"", overrideArgs);
@@ -3841,7 +3869,7 @@ namespace BootBox
                         {
                             return new StepResult(false, AppLang.T("강제 중단됨", "Force Stopped"));
                         }
-                        StepResult res = RunWingetPackage(wingetExe, pkgId, item.OverrideArgs);
+                        StepResult res = RunWingetPackage(wingetExe, pkgId, item.WingetVersion, item.OverrideArgs);
                         lastStatus = res.StatusText;
                         if (!res.Success) allOk = false;
                     }
@@ -3923,7 +3951,7 @@ namespace BootBox
                 if (freshMsysInstall)
                 {
                     if (wingetExe == null && !_dryRun) return new StepResult(false, AppLang.T("winget 없음", "No winget"));
-                    StepResult r = RunWingetPackage(wingetExe, "MSYS2.MSYS2", null);
+                    StepResult r = RunWingetPackage(wingetExe, "MSYS2.MSYS2", null, null);
                     if (!r.Success && !File.Exists(msysBash)) return r;
                     AppendLog(AppLang.T("MSYS2 최초 환경 초기화 워밍업 실행 중...", "Running first-time MSYS2 initialization..."));
                     RunExternalProcess(msysBash, "-lc \"exit\"");
@@ -4148,7 +4176,7 @@ namespace BootBox
                             Process.Start(selPsi);
                         }
                     }
-                    return new StepResult(true, AppLang.T("실행됨", "Launched"));
+                    return new StepResult(true, AppLang.T("실행됨", "Launched")) { NeedsManualSetup = true };
                 }
                 else
                 {
@@ -4165,7 +4193,7 @@ namespace BootBox
                         urlPsi.UseShellExecute = true;
                         Process.Start(urlPsi);
                     }
-                    return new StepResult(true, AppLang.T("페이지 열림", "Page opened"));
+                    return new StepResult(true, AppLang.T("페이지 열림", "Page opened")) { NeedsManualSetup = true };
                 }
             }
 
@@ -4258,7 +4286,23 @@ namespace BootBox
 
             Thread worker = new Thread(delegate()
             {
-                RunInstallWorker(targets, wingetExe);
+                try
+                {
+                    RunInstallWorker(targets, wingetExe);
+                }
+                catch (Exception ex)
+                {
+                    if (_closingConfirmed) return;
+                    AppendLog(AppLang.T("설치 작업 오류: ", "Installation error: ") + ex);
+                    Window.Dispatcher.BeginInvoke(new Action(delegate
+                    {
+                        _isInstalling = false;
+                        SetControlsEnabled(true);
+                        UpdateSelectedCount();
+                        _lblStatus.Text = AppLang.T("오류로 설치가 중단되었습니다: ", "Installation stopped by an error: ") + AppLang.DescribeError(ex);
+                        CheckPendingResumeSession();
+                    }));
+                }
             });
             worker.IsBackground = true;
             worker.Start();
@@ -4316,13 +4360,21 @@ namespace BootBox
                         );
                     }));
                     AppendLog(AppLang.T("winget source update 실행 중...", "Running winget source update..."));
-                    RunExternalProcess(wingetExe, "source update --disable-interactivity");
+                    try
+                    {
+                        RunExternalProcess(wingetExe, "source update --disable-interactivity");
+                    }
+                    catch (Exception ex)
+                    {
+                        AppendLog(AppLang.T("winget 목록 갱신 실패 (계속 진행): ", "winget source update failed (continuing): ") + AppLang.DescribeError(ex));
+                    }
                 }
 
                 int successCount = 0;
                 int failCount = 0;
                 bool stoppedEarly = false;
                 List<string> failedNames = new List<string>();
+                List<string> manualNames = new List<string>();
 
                 for (int i = 0; i < targets.Count; i++)
                 {
@@ -4351,7 +4403,17 @@ namespace BootBox
                     AppendLog("------------------------------------------------------------");
                     AppendLog(string.Format("[{0}/{1}] {2}", stepIdx, targets.Count, itemName));
 
-                    StepResult result = InstallSingleItem(card.Item, wingetExe);
+                    StepResult result;
+                    try
+                    {
+                        result = InstallSingleItem(card.Item, wingetExe);
+                    }
+                    catch (Exception ex)
+                    {
+                        // 한 항목의 오류로 앱 전체가 종료되지 않도록 실패로 기록하고 다음 항목을 계속한다
+                        AppendLog(AppLang.T("설치 오류: ", "Install error: ") + AppLang.DescribeError(ex) + " [" + ex.GetType().Name + "]");
+                        result = new StepResult(false, AppLang.T("오류", "Error"));
+                    }
 
                     if (_forceKillRequested)
                     {
@@ -4371,7 +4433,16 @@ namespace BootBox
                         break;
                     }
 
-                    if (result.Success)
+                    // 이미 설치된 항목을 다시 연 경우는 설치됨으로 둔다
+                    bool needsManual = result.NeedsManualSetup &&
+                        !IsItemInstalled(card.Item, GetRegistryDisplayNames(), new HashSet<string>(), new List<string>(), new Dictionary<string, bool>());
+
+                    if (needsManual)
+                    {
+                        manualNames.Add(itemName);
+                        AppendLog(string.Format("[{0}/{1}] MANUAL: {2} ({3})", stepIdx, targets.Count, itemName, result.StatusText));
+                    }
+                    else if (result.Success)
                     {
                         successCount++;
                         if (!string.IsNullOrWhiteSpace(card.Item.Id))
@@ -4397,7 +4468,8 @@ namespace BootBox
 
                     Window.Dispatcher.Invoke(new Action(delegate
                     {
-                        if (result.Success) card.SetInstalledStatus(result.StatusText, "Done");
+                        if (needsManual) card.SetMissingStatus("설치 필요", "Needs Setup");
+                        else if (result.Success) card.SetInstalledStatus(result.StatusText, "Done");
                         else card.SetErrorStatus(result.StatusText, "Failed");
                         _progressBar.Value = stepIdx;
                         int pct = (int)Math.Round((stepIdx * 100.0) / targets.Count);
@@ -4418,7 +4490,7 @@ namespace BootBox
                 }
 
                 AppendLog("============================================================");
-                AppendLog(string.Format(" Summary: OK={0}, FAIL={1}, REMAINING={2}", successCount, failCount, remainingIds.Count));
+                AppendLog(string.Format(" Summary: OK={0}, FAIL={1}, MANUAL={2}, REMAINING={3}", successCount, failCount, manualNames.Count, remainingIds.Count));
                 AppendLog("============================================================");
 
                 if (_closingConfirmed)
@@ -4459,6 +4531,10 @@ namespace BootBox
                         {
                             msg.Append("\n\n[Needs Attention]\n- " + string.Join("\n- ", failedNames.ToArray()));
                         }
+                        if (manualNames.Count > 0)
+                        {
+                            msg.Append("\n\n[Finish Installing Yourself]\n- " + string.Join("\n- ", manualNames.ToArray()));
+                        }
                         if (!_dryRun && remainingIds.Count > 0)
                         {
                             msg.Append("\n\n* Unfinished items were auto-saved. You can resume them anytime using the top recovery banner.");
@@ -4476,6 +4552,10 @@ namespace BootBox
                         if (failedNames.Count > 0)
                         {
                             msg.Append("\n\n[확인 필요 항목]\n- " + string.Join("\n- ", failedNames.ToArray()));
+                        }
+                        if (manualNames.Count > 0)
+                        {
+                            msg.Append("\n\n[직접 설치를 마쳐야 하는 항목]\n- " + string.Join("\n- ", manualNames.ToArray()));
                         }
                         if (!_dryRun && remainingIds.Count > 0)
                         {

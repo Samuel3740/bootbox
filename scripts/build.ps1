@@ -63,7 +63,7 @@ Write-Output "[1/4] Compiling BootBox.exe..."
     "/r:$WpfDir\WindowsBase.dll" `
     "/r:$WpfDir\PresentationCore.dll" `
     "/r:$WpfDir\PresentationFramework.dll" `
-    "$SrcDir\BootBoxApp.cs" "$SrcDir\ProtectedPaths.cs"
+    "$SrcDir\BootBoxApp.cs" "$SrcDir\AssemblyInfo.cs" "$SrcDir\ProtectedPaths.cs"
 if ($LASTEXITCODE -ne 0) { throw "Failed to compile BootBox.exe" }
 
 # 2. Compile Uninstall.exe
@@ -73,7 +73,7 @@ Write-Output "[2/4] Compiling Uninstall.exe..."
     "/win32icon:$IconPath" `
     "/win32manifest:$ManifestPath" `
     /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
-    "$SrcDir\Uninstaller.cs" "$SrcDir\UserData.cs"
+    "$SrcDir\Uninstaller.cs" "$SrcDir\AssemblyInfo.cs" "$SrcDir\UserData.cs"
 if ($LASTEXITCODE -ne 0) { throw "Failed to compile Uninstall.exe" }
 
 # 설치 파일 안에 들어가기 전에 서명해야 설치된 프로그램도 서명된 상태가 된다
@@ -84,7 +84,7 @@ Invoke-CodeSign (Join-Path $PayloadDir "Uninstall.exe")
 Write-Output "[3/4] Packaging payload.zip..."
 Copy-Item (Join-Path $ConfigDir "apps.json") (Join-Path $PayloadDir "apps.json") -Force
 Copy-Item $IconPath (Join-Path $PayloadDir "bootbox.ico") -Force
-Copy-Item (Join-Path $RepoRoot "README.md") (Join-Path $PayloadDir "README.md") -Force
+Copy-Item (Join-Path $RepoRoot "README.md"), (Join-Path $RepoRoot "README.ko.md") $PayloadDir -Force
 
 $guideText = @(
     "이 폴더(installers)는 winget을 지원하지 않는 전용 설치 파일(.exe / .msi)을 보관하는 곳입니다.",
@@ -112,7 +112,7 @@ Write-Output "[4/4] Compiling dist\BootBox_Setup.exe..."
     "/r:$WpfDir\WindowsBase.dll" `
     "/r:$WpfDir\PresentationCore.dll" `
     "/r:$WpfDir\PresentationFramework.dll" `
-    "$SrcDir\Installer.cs" "$SrcDir\UserData.cs" "$SrcDir\ProtectedPaths.cs"
+    "$SrcDir\Installer.cs" "$SrcDir\AssemblyInfo.cs" "$SrcDir\UserData.cs" "$SrcDir\ProtectedPaths.cs"
 if ($LASTEXITCODE -ne 0) { throw "Failed to compile BootBox_Setup.exe" }
 Invoke-CodeSign $SetupExe
 

@@ -6,6 +6,8 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
+[assembly: System.Reflection.AssemblyTitle("BootBox Uninstaller")]
+
 namespace BootBoxUninstaller
 {
     public static class Program
