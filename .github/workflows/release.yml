@@ -1,0 +1,51 @@
+name: Release
+
+# Pushing a version tag such as v1.0.0 tests that commit and publishes a release.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check that the tag matches the version of the setup file
+        shell: powershell
+        run: |
+          $version = (Get-Item dist\BootBox_Setup.exe).VersionInfo.ProductVersion.Trim()
+          if ("v$version" -ne $env:GITHUB_REF_NAME) { throw "Tag $env:GITHUB_REF_NAME does not match setup file version $version" }
+
+      - name: Build and test
+        shell: powershell
+        run: .\scripts\build.ps1 -RunTests
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write # create the release
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Publishes the setup file committed in dist/, so its hash is the same everywhere.
+      - name: Verify checksum and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          tr -d '\r' < BootBox_Setup.exe.sha256 > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" BootBox_Setup.exe SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "BootBox $GITHUB_REF_NAME" \
+            --notes-file ../.github/release-notes.md

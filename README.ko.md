@@ -7,7 +7,7 @@
 필요한 항목을 고르고 한 번 누르면 순서대로 설치합니다.</p>
 
 <p align="center">
-  <a href="https://github.com/Samuel3740/bootbox/raw/main/dist/BootBox_Setup.exe"><img src="https://img.shields.io/badge/%EB%8B%A4%EC%9A%B4%EB%A1%9C%EB%93%9C-BootBox__Setup.exe-2ea44f?style=for-the-badge" alt="BootBox_Setup.exe 다운로드"></a>
+  <a href="https://github.com/Samuel3740/bootbox/releases/latest/download/BootBox_Setup.exe"><img src="https://img.shields.io/badge/%EB%8B%A4%EC%9A%B4%EB%A1%9C%EB%93%9C-BootBox__Setup.exe-2ea44f?style=for-the-badge" alt="BootBox_Setup.exe 다운로드"></a>
 </p>
 
 <p align="center">64비트 Windows 10 / 11 · 아직 코드 서명 없음: <a href="#windows-경고가-뜰-수-있습니다">Windows 경고 안내</a> · <a href="#다운로드한-파일-확인">파일 확인 방법</a></p>
@@ -32,7 +32,7 @@
 
 ## 설치
 
-1. [`BootBox_Setup.exe`](https://github.com/Samuel3740/bootbox/raw/main/dist/BootBox_Setup.exe)를 내려받습니다.
+1. [`BootBox_Setup.exe`](https://github.com/Samuel3740/bootbox/releases/latest/download/BootBox_Setup.exe)를 내려받습니다.
 2. 실행해서 옵션을 확인하고 **설치**를 누릅니다.
 3. BootBox에서 원하는 항목을 고르고 **선택 항목 설치 시작**을 누릅니다. 처음에는 아무것도 선택되어 있지 않습니다.
 
@@ -51,7 +51,7 @@ BootBox는 초기 릴리스이며 **아직 코드 서명이 없습니다.**
 Get-FileHash .\BootBox_Setup.exe -Algorithm SHA256
 ```
 
-결과를 [`BootBox_Setup.exe.sha256`](dist/BootBox_Setup.exe.sha256)과 비교하세요. 다르면 실행하지 마세요. [직접 빌드](#직접-빌드)할 수도 있습니다.
+결과를 [`SHA256SUMS.txt`](https://github.com/Samuel3740/bootbox/releases/latest/download/SHA256SUMS.txt)과 비교하세요. 다르면 실행하지 마세요. [직접 빌드](#직접-빌드)할 수도 있습니다.
 
 ## 설치할 수 있는 프로그램
 

@@ -7,7 +7,7 @@ BootBox installs everyday apps, dev tools, AI coding CLIs, C/C++ and Python tool
 Pick what you need, click once, and it works through the list.</p>
 
 <p align="center">
-  <a href="https://github.com/Samuel3740/bootbox/raw/main/dist/BootBox_Setup.exe"><img src="https://img.shields.io/badge/Download-BootBox__Setup.exe-2ea44f?style=for-the-badge" alt="Download BootBox_Setup.exe"></a>
+  <a href="https://github.com/Samuel3740/bootbox/releases/latest/download/BootBox_Setup.exe"><img src="https://img.shields.io/badge/Download-BootBox__Setup.exe-2ea44f?style=for-the-badge" alt="Download BootBox_Setup.exe"></a>
 </p>
 
 <p align="center">64-bit Windows 10 / 11 · Not code-signed yet: <a href="#windows-may-warn-you">Windows may warn you</a> · <a href="#verify-the-download">Verify the download</a></p>
@@ -32,7 +32,7 @@ Pick what you need, click once, and it works through the list.</p>
 
 ## Install
 
-1. Download [`BootBox_Setup.exe`](https://github.com/Samuel3740/bootbox/raw/main/dist/BootBox_Setup.exe).
+1. Download [`BootBox_Setup.exe`](https://github.com/Samuel3740/bootbox/releases/latest/download/BootBox_Setup.exe).
 2. Run it, check the options, and click **Install**.
 3. In BootBox, select the items you want and click **Install Selected**. Nothing is selected by default.
 
@@ -51,7 +51,7 @@ BootBox is an early release and is **not code-signed yet**.
 Get-FileHash .\BootBox_Setup.exe -Algorithm SHA256
 ```
 
-Compare the result with [`BootBox_Setup.exe.sha256`](dist/BootBox_Setup.exe.sha256). If they differ, do not run the file. You can also [build it yourself](#build-from-source).
+Compare the result with [`SHA256SUMS.txt`](https://github.com/Samuel3740/bootbox/releases/latest/download/SHA256SUMS.txt). If they differ, do not run the file. You can also [build it yourself](#build-from-source).
 
 ## What it can install
 
