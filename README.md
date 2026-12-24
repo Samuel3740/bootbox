@@ -1,10 +1,18 @@
-# BootBox
+<p align="right"><b>English</b> | <a href="README.ko.md">한국어</a></p>
 
-**English** | [한국어](README.ko.md)
+<h1 align="center">BootBox</h1>
 
-Set up a freshly formatted Windows PC from one window. BootBox installs everyday apps, dev tools, AI coding CLIs, C/C++ and Python toolchains, and a Unity environment. Pick what you need, click once, and it works through the list.
+<p align="center">Set up a freshly formatted Windows PC from one window.<br>
+BootBox installs everyday apps, dev tools, AI coding CLIs, C/C++ and Python toolchains, and a Unity environment.<br>
+Pick what you need, click once, and it works through the list.</p>
 
-![BootBox main window](assets/screenshots/main-en.png)
+<p align="center">
+  <a href="https://github.com/Samuel3740/bootbox/raw/main/dist/BootBox_Setup.exe"><img src="https://img.shields.io/badge/Download-BootBox__Setup.exe-2ea44f?style=for-the-badge" alt="Download BootBox_Setup.exe"></a>
+</p>
+
+<p align="center">64-bit Windows 10 / 11 · Not code-signed yet: <a href="#windows-may-warn-you">Windows may warn you</a> · <a href="#verify-the-download">Verify the download</a></p>
+
+<p align="center"><img src="assets/screenshots/main-en.png" alt="BootBox main window"></p>
 
 ## Features
 
@@ -24,7 +32,7 @@ Set up a freshly formatted Windows PC from one window. BootBox installs everyday
 
 ## Install
 
-1. Download [`BootBox_Setup.exe`](dist/BootBox_Setup.exe).
+1. Download [`BootBox_Setup.exe`](https://github.com/Samuel3740/bootbox/raw/main/dist/BootBox_Setup.exe).
 2. Run it, check the options, and click **Install**.
 3. In BootBox, select the items you want and click **Install Selected**. Nothing is selected by default.
 

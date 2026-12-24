@@ -1,10 +1,18 @@
-# BootBox
+<p align="right"><a href="README.md">English</a> | <b>한국어</b></p>
 
-[English](README.md) | **한국어**
+<h1 align="center">BootBox</h1>
 
-포맷한 Windows PC를 창 하나에서 세팅하는 프로그램입니다. 필수 프로그램, 개발 도구, AI 코딩 CLI, C/C++·Python 환경, Unity 환경을 설치합니다. 필요한 항목을 고르고 한 번 누르면 순서대로 설치합니다.
+<p align="center">포맷한 Windows PC를 창 하나에서 세팅하는 프로그램입니다.<br>
+필수 프로그램, 개발 도구, AI 코딩 CLI, C/C++·Python 환경, Unity 환경을 설치합니다.<br>
+필요한 항목을 고르고 한 번 누르면 순서대로 설치합니다.</p>
 
-![BootBox 메인 화면](assets/screenshots/main-ko.png)
+<p align="center">
+  <a href="https://github.com/Samuel3740/bootbox/raw/main/dist/BootBox_Setup.exe"><img src="https://img.shields.io/badge/%EB%8B%A4%EC%9A%B4%EB%A1%9C%EB%93%9C-BootBox__Setup.exe-2ea44f?style=for-the-badge" alt="BootBox_Setup.exe 다운로드"></a>
+</p>
+
+<p align="center">64비트 Windows 10 / 11 · 아직 코드 서명 없음: <a href="#windows-경고가-뜰-수-있습니다">Windows 경고 안내</a> · <a href="#다운로드한-파일-확인">파일 확인 방법</a></p>
+
+<p align="center"><img src="assets/screenshots/main-ko.png" alt="BootBox 메인 화면"></p>
 
 ## 주요 기능
 
@@ -24,7 +32,7 @@
 
 ## 설치
 
-1. [`BootBox_Setup.exe`](dist/BootBox_Setup.exe)를 내려받습니다.
+1. [`BootBox_Setup.exe`](https://github.com/Samuel3740/bootbox/raw/main/dist/BootBox_Setup.exe)를 내려받습니다.
 2. 실행해서 옵션을 확인하고 **설치**를 누릅니다.
 3. BootBox에서 원하는 항목을 고르고 **선택 항목 설치 시작**을 누릅니다. 처음에는 아무것도 선택되어 있지 않습니다.
 
