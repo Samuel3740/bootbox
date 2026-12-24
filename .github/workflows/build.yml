@@ -1,0 +1,42 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# The build only reads the repository.
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      # Actions are pinned to commit hashes so a moved tag cannot change what runs here.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build and test
+        shell: powershell
+        run: .\scripts\build.ps1 -RunTests
+
+      - name: Show self-test output
+        if: failure()
+        shell: powershell
+        run: if (Test-Path build\selftest.txt) { Get-Content build\selftest.txt -Encoding UTF8 }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: BootBox_Setup
+          path: |
+            dist/BootBox_Setup.exe
+            dist/BootBox_Setup.exe.sha256
+          if-no-files-found: error
