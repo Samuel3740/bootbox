@@ -299,8 +299,6 @@ namespace BootBox
         [DataMember(Name = "wingetIds")] public string[] WingetIds;
         [DataMember(Name = "vsWorkload")] public string VsWorkload;
         [DataMember(Name = "overrideArgs")] public string OverrideArgs;
-        [DataMember(Name = "fallbackAction")] public string FallbackAction;
-        [DataMember(Name = "fallbackScript")] public string FallbackScript;
         [DataMember(Name = "fallbackNpmPackage")] public string FallbackNpmPackage;
         [DataMember(Name = "pacmanPackages")] public string[] PacmanPackages;
         [DataMember(Name = "pipPackages")] public string[] PipPackages;
@@ -791,27 +789,7 @@ namespace BootBox
 
         public static bool IsUnderProtectedProgramFiles(string dir)
         {
-            if (string.IsNullOrWhiteSpace(dir)) return false;
-            try
-            {
-                string full = Path.GetFullPath(dir).TrimEnd('\\') + "\\";
-                string[] roots = new string[]
-                {
-                    Environment.GetEnvironmentVariable("ProgramW6432"),
-                    Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-                    Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)
-                };
-                foreach (string r in roots)
-                {
-                    if (!string.IsNullOrWhiteSpace(r))
-                    {
-                        string normRoot = Path.GetFullPath(r).TrimEnd('\\') + "\\";
-                        if (full.StartsWith(normRoot, StringComparison.OrdinalIgnoreCase)) return true;
-                    }
-                }
-            }
-            catch { }
-            return false;
+            return BootBoxShared.ProtectedPaths.IsUnderProgramFiles(dir);
         }
 
         public static string ComputeFileSha256Hex(string filePath)
@@ -866,23 +844,30 @@ namespace BootBox
             if (!string.IsNullOrWhiteSpace(pf))
             {
                 if (!IsUnderProtectedProgramFiles(Path.Combine(pf, "BootBox")) ||
+                    IsUnderProtectedProgramFiles(pf) ||
+                    IsUnderProtectedProgramFiles(Path.Combine(pf, "..\\BootBox")) ||
                     IsUnderProtectedProgramFiles(pf.TrimEnd('\\') + "Evil\\BootBox"))
                 {
                     throw new InvalidOperationException("Security self-test failed: Program Files boundary check broken.");
                 }
             }
 
-            // Authenticode 서명 검사기 동작 검증 (미서명 자체 바이너리 판별)
-            string selfExe = System.Reflection.Assembly.GetExecutingAssembly().Location;
-            if (!string.IsNullOrWhiteSpace(selfExe) && File.Exists(selfExe))
+            // Authenticode 서명 검사기 동작 검증 (배포본은 서명되므로 자기 자신이 아닌 미서명 임시 파일로 확인)
+            string unsignedProbe = Path.GetTempFileName();
+            try
             {
-                bool selfSigned;
-                string signerSummary;
-                AuthenticodeVerifier.InspectFile(selfExe, out selfSigned, out signerSummary);
-                if (selfSigned || string.IsNullOrWhiteSpace(signerSummary))
+                File.WriteAllText(unsignedProbe, "unsigned");
+                bool probeSigned;
+                string probeSummary;
+                AuthenticodeVerifier.InspectFile(unsignedProbe, out probeSigned, out probeSummary);
+                if (probeSigned || string.IsNullOrWhiteSpace(probeSummary))
                 {
-                    throw new InvalidOperationException("Security self-test failed: unsigned self binary misclassified.");
+                    throw new InvalidOperationException("Security self-test failed: unsigned file misclassified.");
                 }
+            }
+            finally
+            {
+                File.Delete(unsignedProbe);
             }
 
             // 정상 입력 허용 검증
@@ -1111,11 +1096,18 @@ namespace BootBox
     {
         private static readonly Guid WinTrustActionGenericVerifyV2 = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
         private const uint WTD_UI_NONE = 2;
-        private const uint WTD_REVOKE_NONE = 0;
+        private const uint WTD_REVOKE_WHOLECHAIN = 1;
         private const uint WTD_CHOICE_FILE = 1;
         private const uint WTD_STATEACTION_VERIFY = 1;
         private const uint WTD_STATEACTION_CLOSE = 2;
-        private const uint WTD_CACHE_ONLY_URL_RETRIEVAL = 0x00001000;
+        private const uint WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT = 0x00000080;
+
+        private const uint TRUST_E_BAD_DIGEST = 0x80096010;
+        private const uint TRUST_E_EXPLICIT_DISTRUST = 0x800B0111;
+        private const uint CERT_E_REVOKED = 0x800B010C;
+        private const uint CERT_E_REVOCATION_FAILURE = 0x800B010E;
+        private const uint CRYPT_E_NO_REVOCATION_CHECK = 0x80092012;
+        private const uint CRYPT_E_REVOCATION_OFFLINE = 0x80092013;
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
         private struct WINTRUST_FILE_INFO
@@ -1171,11 +1163,11 @@ namespace BootBox
 
                 wvtData.cbStruct = (uint)Marshal.SizeOf(typeof(WINTRUST_DATA));
                 wvtData.dwUIChoice = WTD_UI_NONE;
-                wvtData.fdwRevocationChecks = WTD_REVOKE_NONE;
+                wvtData.fdwRevocationChecks = WTD_REVOKE_WHOLECHAIN;
                 wvtData.dwUnionChoice = WTD_CHOICE_FILE;
                 wvtData.pFile = pFileInfo;
                 wvtData.dwStateAction = WTD_STATEACTION_VERIFY;
-                wvtData.dwProvFlags = WTD_CACHE_ONLY_URL_RETRIEVAL;
+                wvtData.dwProvFlags = WTD_REVOCATION_CHECK_CHAIN_EXCLUDE_ROOT;
 
                 uint status = WinVerifyTrust(new IntPtr(-1), WinTrustActionGenericVerifyV2, ref wvtData);
                 stateOpened = true;
@@ -1193,6 +1185,18 @@ namespace BootBox
                     }
                     catch { }
                     summary = AppLang.T("유효한 디지털 서명 확인됨 (", "Valid digital signature (") + publisher + ")";
+                }
+                else if (status == CERT_E_REVOKED || status == TRUST_E_EXPLICIT_DISTRUST)
+                {
+                    summary = AppLang.T("위험: 폐기되었거나 차단된 인증서로 서명됨 (실행하지 마세요)", "DANGER: signed with a revoked or blocked certificate (do not run)");
+                }
+                else if (status == TRUST_E_BAD_DIGEST)
+                {
+                    summary = AppLang.T("위험: 서명 후 파일이 변경됨 (실행하지 마세요)", "DANGER: the file was changed after signing (do not run)");
+                }
+                else if (status == CERT_E_REVOCATION_FAILURE || status == CRYPT_E_REVOCATION_OFFLINE || status == CRYPT_E_NO_REVOCATION_CHECK)
+                {
+                    summary = AppLang.T("서명은 있으나 인증서 폐기 여부를 확인하지 못함 (인터넷 연결 확인 필요)", "Signed, but certificate revocation could not be checked (check your internet connection)");
                 }
             }
             catch
@@ -3850,25 +3854,7 @@ namespace BootBox
 
                 if (!allOk)
                 {
-                    bool allowAgyFallback =
-                        string.Equals(item.FallbackAction, "antigravity-official-cli", StringComparison.Ordinal) ||
-                        string.Equals(item.FallbackScript, "irm https://antigravity.google/cli/install.ps1 | iex", StringComparison.Ordinal);
-
-                    if (!string.IsNullOrWhiteSpace(item.FallbackAction) || !string.IsNullOrWhiteSpace(item.FallbackScript))
-                    {
-                        if (allowAgyFallback)
-                        {
-                            AppendLog(AppLang.T("공식 Antigravity CLI 설치 스크립트(HTTPS)로 대체 설치 시도...", "Trying the official Antigravity CLI install script (HTTPS) instead..."));
-                            const string safeOfficialCmd = "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; irm 'https://antigravity.google/cli/install.ps1' | iex";
-                            int fb = RunExternalProcess("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" + safeOfficialCmd + "\"");
-                            if (fb == 0) { allOk = true; lastStatus = AppLang.T("설치 완료", "Installed"); }
-                        }
-                        else
-                        {
-                            AppendLog(AppLang.T("보안 차단: 화이트리스트에 등록되지 않은 스크립트 실행이 거부되었습니다.", "Blocked: the script is not on the allow list."));
-                        }
-                    }
-                    else if (!string.IsNullOrWhiteSpace(item.FallbackNpmPackage))
+                    if (!string.IsNullOrWhiteSpace(item.FallbackNpmPackage))
                     {
                         if (!SecurityValidator.IsSafePackageId(item.FallbackNpmPackage))
                         {
@@ -4124,7 +4110,8 @@ namespace BootBox
                                     prompt,
                                     AppLang.T("로컬 설치 파일 실행 확인", "Confirm Local Installer Execution"),
                                     MessageBoxButton.YesNo,
-                                    signedOk ? MessageBoxImage.Question : MessageBoxImage.Warning
+                                    signedOk ? MessageBoxImage.Question : MessageBoxImage.Warning,
+                                    signedOk ? MessageBoxResult.Yes : MessageBoxResult.No
                                 );
                             }));
 

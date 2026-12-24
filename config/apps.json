@@ -510,7 +510,6 @@
     "wingetIds": [
       "Google.AntigravityCLI"
     ],
-    "fallbackAction": "antigravity-official-cli",
     "postPathAdd": [
       "%LOCALAPPDATA%\\agy\\bin"
     ],

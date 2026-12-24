@@ -1,5 +1,7 @@
 ﻿param(
-    [switch]$RunTests
+    [switch]$RunTests,
+    # 코드 서명 인증서 지문(CurrentUser\My). 비우면 서명하지 않는다.
+    [string]$CertThumbprint
 )
 
 $ErrorActionPreference = "Stop"
@@ -27,6 +29,23 @@ if (-not (Test-Path $IconPath)) {
 
 $ManifestPath = Join-Path $SrcDir "app.manifest"
 
+$SignTool = $null
+if ($CertThumbprint) {
+    $CertThumbprint = $CertThumbprint -replace '\s', ''
+    $SignTool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" -ErrorAction SilentlyContinue |
+        Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1 -ExpandProperty FullName
+    if (-not $SignTool) { throw "signtool.exe not found. Install the Windows SDK signing tools." }
+}
+
+function Invoke-CodeSign([string]$Path) {
+    if (-not $SignTool) { return }
+    & $SignTool sign /q /sha1 $CertThumbprint /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $Path
+    if ($LASTEXITCODE -ne 0) { throw "Signing failed: $Path" }
+    $sig = Get-AuthenticodeSignature $Path
+    if (-not $sig.TimeStamperCertificate) { throw "Signature has no timestamp: $Path" }
+    if ($sig.Status -ne "Valid") { Write-Warning "Signed, but not trusted on this PC ($($sig.Status)): $Path" }
+}
+
 if (Test-Path $BuildDir) {
     Remove-Item -Path $BuildDir -Recurse -Force
 }
@@ -44,7 +63,7 @@ Write-Output "[1/4] Compiling BootBox.exe..."
     "/r:$WpfDir\WindowsBase.dll" `
     "/r:$WpfDir\PresentationCore.dll" `
     "/r:$WpfDir\PresentationFramework.dll" `
-    "$SrcDir\BootBoxApp.cs"
+    "$SrcDir\BootBoxApp.cs" "$SrcDir\ProtectedPaths.cs"
 if ($LASTEXITCODE -ne 0) { throw "Failed to compile BootBox.exe" }
 
 # 2. Compile Uninstall.exe
@@ -56,6 +75,10 @@ Write-Output "[2/4] Compiling Uninstall.exe..."
     /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
     "$SrcDir\Uninstaller.cs" "$SrcDir\UserData.cs"
 if ($LASTEXITCODE -ne 0) { throw "Failed to compile Uninstall.exe" }
+
+# 설치 파일 안에 들어가기 전에 서명해야 설치된 프로그램도 서명된 상태가 된다
+Invoke-CodeSign (Join-Path $PayloadDir "BootBox.exe")
+Invoke-CodeSign (Join-Path $PayloadDir "Uninstall.exe")
 
 # 3. Assemble payload archive
 Write-Output "[3/4] Packaging payload.zip..."
@@ -89,8 +112,9 @@ Write-Output "[4/4] Compiling dist\BootBox_Setup.exe..."
     "/r:$WpfDir\WindowsBase.dll" `
     "/r:$WpfDir\PresentationCore.dll" `
     "/r:$WpfDir\PresentationFramework.dll" `
-    "$SrcDir\Installer.cs" "$SrcDir\UserData.cs"
+    "$SrcDir\Installer.cs" "$SrcDir\UserData.cs" "$SrcDir\ProtectedPaths.cs"
 if ($LASTEXITCODE -ne 0) { throw "Failed to compile BootBox_Setup.exe" }
+Invoke-CodeSign $SetupExe
 
 $hashObj = Get-FileHash -Path $SetupExe -Algorithm SHA256
 $hashLine = "$($hashObj.Hash.ToLowerInvariant())  BootBox_Setup.exe"

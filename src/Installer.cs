@@ -658,7 +658,8 @@ namespace BootBoxSetup
             string detected = InstallerEngine.DetectInstalledDirectory();
             string legacyDir = InstallerEngine.GetLegacyPerUserInstallDirectory();
             if (!string.IsNullOrWhiteSpace(detected) &&
-                !detected.Equals(legacyDir, StringComparison.OrdinalIgnoreCase))
+                !detected.Equals(legacyDir, StringComparison.OrdinalIgnoreCase) &&
+                BootBoxShared.ProtectedPaths.IsUnderProgramFiles(detected))
             {
                 _txtInstallDir.Text = detected;
             }
@@ -827,6 +828,38 @@ namespace BootBoxSetup
                     Window,
                     SetupLang.T("유효한 로컬 설치 폴더 경로를 입력해 주세요.", "Please enter a valid local installation directory path."),
                     SetupLang.T("경로 확인", "Invalid Path"),
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning
+                );
+                return;
+            }
+
+            if (!BootBoxShared.ProtectedPaths.IsUnderProgramFiles(targetDir))
+            {
+                MessageBox.Show(
+                    Window,
+                    InstallerEngine.UnprotectedPathMessage(),
+                    SetupLang.T("설치 위치 제한", "Install Location Not Allowed"),
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning
+                );
+                _txtInstallDir.Text = InstallerEngine.GetDefaultInstallDirectory();
+                return;
+            }
+
+            // Program Files 밖의 예전 설치본이 남으면 바로가기 없이 방치되므로 먼저 제거하게 한다 (구버전 기본 경로는 설치 때 자동 정리)
+            string existing = InstallerEngine.DetectInstalledDirectory();
+            if (!string.IsNullOrWhiteSpace(existing) &&
+                !BootBoxShared.ProtectedPaths.IsUnderProgramFiles(existing) &&
+                !existing.Equals(InstallerEngine.GetLegacyPerUserInstallDirectory(), StringComparison.OrdinalIgnoreCase))
+            {
+                MessageBox.Show(
+                    Window,
+                    SetupLang.T(
+                        "보호되지 않는 위치에 예전 BootBox가 있습니다. [제거]를 먼저 누른 뒤 다시 설치해 주세요.\n\n",
+                        "An older BootBox is installed in an unprotected location. Click [Uninstall] first, then install again.\n\n"
+                    ) + existing,
+                    SetupLang.T("기존 설치 제거 필요", "Remove the Existing Install"),
                     MessageBoxButton.OK,
                     MessageBoxImage.Warning
                 );
@@ -1125,6 +1158,14 @@ namespace BootBoxSetup
             return null;
         }
 
+        public static string UnprotectedPathMessage()
+        {
+            return SetupLang.T(
+                "BootBox는 관리자 권한으로 실행되므로 Program Files 안에만 설치할 수 있습니다.\n다른 위치에서는 다른 프로그램이 BootBox 파일을 바꿔치기할 수 있습니다.",
+                "BootBox runs as administrator, so it can only be installed inside Program Files.\nElsewhere, other programs could replace its files."
+            );
+        }
+
         public static bool CanWriteToTarget(string targetDir)
         {
             try
@@ -1232,6 +1273,11 @@ namespace BootBoxSetup
                 throw new InvalidOperationException(
                     SetupLang.T("유효하지 않거나 허용되지 않는 설치 경로입니다: ", "Invalid or disallowed install path: ") + targetDir
                 );
+            }
+            // 실제 설치(앱 등록)에만 적용. --test-install 은 앱을 등록하지 않으므로 빌드 폴더에 풀 수 있다.
+            if (registerUninstaller && !BootBoxShared.ProtectedPaths.IsUnderProgramFiles(safeTargetDir))
+            {
+                throw new InvalidOperationException(UnprotectedPathMessage());
             }
             EnsureNotReparsePoint(safeTargetDir);
 

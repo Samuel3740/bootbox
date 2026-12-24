@@ -8,7 +8,7 @@ Windows PC 포맷 직후, 별도 런타임이나 사전 환경 설정 없이 실
 
 - **단일 설치 · 제거 파일 (`BootBox_Setup.exe`, ~160 KB)**: 포맷 전 이 파일 하나만 USB/클라우드 또는 이 저장소에서 내려받아 실행하면 설치, 업데이트/재설치, 제거(Uninstall)를 모두 처리할 수 있습니다.
 - **정식 Windows 앱 설치 · 제거 경험**:
-  - 기본 설치 경로: `C:\Program Files\BootBox` (관리자 보호 영역 기본 적용 · 설치 시 원하는 경로로 변경 가능)
+  - 기본 설치 경로: `C:\Program Files\BootBox` (관리자 보호 영역 · 보안을 위해 Program Files 안에서만 경로 변경 가능)
   - Windows **시작 메뉴 · 검색 바로가기 필수 기본 등록** 및 설치 시 **바탕화면 바로가기 생성**, **설치 후 바로 실행** 옵션 선택 가능
   - `BootBox_Setup.exe`의 **[제거 (Uninstall)]** 버튼, Windows **설정 > 앱 > 설치된 앱**, 또는 설치 폴더 내 `Uninstall.exe` 어디서든 깔끔하게 제거 가능
 - **ORCA 스타일 다크 모노톤 네이티브 UI & 실시간 한/영(`KO` · `EN`) 전환**:
