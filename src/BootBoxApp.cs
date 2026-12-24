@@ -124,6 +124,13 @@ namespace BootBox
             Func<string, string, string> t = delegate(string ko, string en) { return english ? en : ko; };
             if (ex == null) return t("알 수 없는 오류가 발생했습니다.", "An unknown error occurred.");
 
+            ExternalException ext = ex as ExternalException;
+            if (ext != null && ext.ErrorCode == unchecked((int)0x800401D0) /* CLIPBRD_E_CANT_OPEN */)
+            {
+                return t("다른 프로그램이 클립보드를 사용 중입니다. 잠시 후 다시 복사해 주세요.", "Another program is using the clipboard. Try copying again in a moment.");
+            }
+            if (ex is SerializationException && ex.InnerException != null) ex = ex.InnerException; // 바깥 메시지는 형식 이름뿐이다
+
             Win32Exception w = ex as Win32Exception;
             if (w != null)
             {
@@ -1402,6 +1409,8 @@ namespace BootBox
         private Border _logContainer;
         private TextBox _txtLog;
         private TextBlock _lblLogLive;
+        private bool _showingError;
+        private Exception _catalogError; // 시작할 때 apps.json을 읽지 못한 이유
         private readonly object _logFileLock = new object(); // 표준 출력과 오류 출력이 동시에 기록한다
         private readonly Queue<string> _recentOutput = new Queue<string>(); // 실패했을 때 보여 줄 마지막 출력
 
@@ -2150,7 +2159,14 @@ namespace BootBox
             _sessionStatePath = Path.Combine(_logsDir, "last_session.json");
 
             BuildWindow();
-            LoadAppsJson();
+            try
+            {
+                LoadAppsJson();
+            }
+            catch (Exception ex)
+            {
+                _catalogError = ex; // 빈 목록으로 열어 사용자가 BootBox 안에서 고칠 수 있게 한다
+            }
             BuildCategories();
             ApplyLanguageUI();
         }
@@ -2369,7 +2385,30 @@ namespace BootBox
                 AppendLog("BootBox loaded " + _allCards.Count + " catalog items.");
                 ScanInstalledStatus();
                 CheckPendingResumeSession();
+                if (_catalogError != null)
+                {
+                    AppendLog("Could not load apps.json: " + AppLang.DescribeError(_catalogError, true));
+                    Window.Dispatcher.BeginInvoke(System.Windows.Threading.DispatcherPriority.ContextIdle, new Action(ShowCatalogError));
+                }
             };
+        }
+
+        private void ShowCatalogError()
+        {
+            string detail = AppLang.DescribeError(_catalogError);
+            _lblStatus.Text = AppLang.T("프로그램 목록(apps.json)을 불러오지 못했습니다.", "The program list (apps.json) could not be loaded.");
+            MessageBox.Show(
+                Window,
+                AppLang.IsEn
+                    ? "The program list (apps.json) has an error, so it could not be loaded.\n\n" + detail +
+                      "\n\nThe edit window opens next. Click [Open apps.json], fix and save it, then click [Reload Saved List].\n\nIf you cannot fix it, run BootBox_Setup.exe again. It restores the default list and backs up this one."
+                    : "프로그램 목록(apps.json)에 오류가 있어 불러오지 못했습니다.\n\n" + detail +
+                      "\n\n이어서 편집 창이 열립니다. [apps.json 메모장 열기]로 고쳐 저장한 뒤 [저장한 목록 즉시 반영]을 누르세요.\n\n고치기 어려우면 BootBox_Setup.exe를 다시 실행하세요. 기본 목록으로 되돌리고 지금 파일은 백업합니다.",
+                AppLang.T("프로그램 목록 오류", "Program List Error"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning
+            );
+            new EditCatalogDialogController(this).ShowDialog();
         }
 
         public void SetSidebarCollapsed(bool collapsed)
@@ -2620,6 +2659,7 @@ namespace BootBox
         {
             _resumeCandidateIds.Clear();
             _resumeSavedTimestamp = "";
+            if (_allCards.Count == 0) return; // 목록을 못 읽었을 때 저장된 이어하기 기록을 지우지 않는다
 
             InstallSessionState state = ReadSessionCheckpointFromPath(_sessionStatePath);
             if (state == null || state.PendingIds == null || state.PendingIds.Length == 0)
@@ -3215,6 +3255,22 @@ namespace BootBox
                 }
             }
             SyncMasterCheckboxState();
+        }
+
+        // 버튼 하나의 오류로 설치 중인 BootBox가 꺼지지 않게 한다
+        public void OnUnexpectedError(object sender, System.Windows.Threading.DispatcherUnhandledExceptionEventArgs e)
+        {
+            e.Handled = true;
+            AppendLog("Unexpected error: " + e.Exception);
+            if (_showingError) return;
+            _showingError = true;
+            MessageBox.Show(
+                AppLang.T("작업을 마치지 못했습니다.\n\n", "That action could not be completed.\n\n") + AppLang.DescribeError(e.Exception),
+                AppLang.T("BootBox 오류", "BootBox Error"),
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning
+            );
+            _showingError = false;
         }
 
         private static string LogName(AppItem item)
@@ -3974,19 +4030,31 @@ namespace BootBox
 
             AppendLog("Running winget install: " + packageId);
             int code = RunWithProgress(wingetExe, sb.ToString(), "Preparing", packageId);
-            if (code == 0) return new StepResult(true, "설치 완료", "Installed");
-            if (code == 3010 || code == 1641)
+            StepResult result = InterpretWingetExit(code);
+            if (code != 0) AppendLog(string.Format("  -> {0}: {1} (winget exit code {2})", packageId, result.StatusText, code));
+            return result;
+        }
+
+        private static StepResult InterpretWingetExit(int code)
+        {
+            switch (code)
             {
-                AppendLog("  -> Installed; a system restart is recommended (" + packageId + ").");
-                return new StepResult(true, "완료(재부팅 권장)", "Done (Reboot Rec.)");
+                case 0:
+                    return new StepResult(true, "설치 완료", "Installed");
+                case 3010:
+                case 1641:
+                case unchecked((int)0x8A150109): // INSTALL_REBOOT_REQUIRED_TO_FINISH (예전 winget만 오류로 돌려준다)
+                case unchecked((int)0x8A15010B): // INSTALL_REBOOT_INITIATED
+                    return new StepResult(true, "완료(재부팅 권장)", "Done (Reboot Rec.)");
+                case unchecked((int)0x8A15002B): // UPDATE_NOT_APPLICABLE
+                case unchecked((int)0x8A150061): // PACKAGE_ALREADY_INSTALLED
+                case unchecked((int)0x8A15010D): // INSTALL_ALREADY_INSTALLED
+                    return new StepResult(true, "이미 설치됨", "Already Installed");
+                case unchecked((int)0x8A15010A): // INSTALL_REBOOT_REQUIRED_FOR_INSTALL
+                    return new StepResult(false, "재부팅 후 재시도", "Restart Windows, then retry");
+                default:
+                    return new StepResult(false, string.Format("실패({0})", code), string.Format("Failed({0})", code));
             }
-            if (code == -1978335189 || code == -1978335135)
-            {
-                AppendLog("  -> The latest version is already installed (" + packageId + ").");
-                return new StepResult(true, "이미 설치됨", "Already Installed");
-            }
-            AppendLog(string.Format("  -> winget exit code: {0} ({1})", code, packageId));
-            return new StepResult(false, string.Format("실패({0})", code), string.Format("Failed({0})", code));
         }
 
         private StepResult InstallSingleItem(AppItem item, string wingetExe)
@@ -4483,7 +4551,7 @@ namespace BootBox
             {
                 try
                 {
-                    RunInstallWorker(targets, wingetExe);
+                    using (BootBoxShared.InstallSignal.Begin()) RunInstallWorker(targets, wingetExe);
                 }
                 catch (Exception ex)
                 {
@@ -4821,7 +4889,18 @@ namespace BootBox
 
         public string RunSelfTestSummary()
         {
+            if (_catalogError != null) throw new InvalidOperationException("apps.json could not be loaded.", _catalogError);
             SecurityValidator.RunSecuritySelfTests();
+            if (!InterpretWingetExit(unchecked((int)0x8A150109)).Success || !InterpretWingetExit(3010).Success ||
+                !InterpretWingetExit(unchecked((int)0x8A15010D)).Success || InterpretWingetExit(unchecked((int)0x8A15010A)).Success ||
+                InterpretWingetExit(1).Success)
+            {
+                throw new InvalidOperationException("winget exit code self-test failed.");
+            }
+            using (BootBoxShared.InstallSignal.Begin())
+            {
+                if (!BootBoxShared.InstallSignal.IsActive()) throw new InvalidOperationException("Install signal self-test failed.");
+            }
             string standardUserCheck = CheckStandardUserLaunch();
             // 로드된 전체 apps.json 항목이 보안 화이트리스트 규칙을 만족하는지 전수 검증
             foreach (AppCardModel card in _allCards)
@@ -5794,6 +5873,7 @@ namespace BootBox
             {
                 Application app = new Application();
                 MainWindowController ctrl = new MainWindowController(dryRun);
+                app.DispatcherUnhandledException += ctrl.OnUnexpectedError;
                 if (selfTest)
                 {
                     string summary = ctrl.RunSelfTestSummary();

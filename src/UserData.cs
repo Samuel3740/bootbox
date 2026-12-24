@@ -76,6 +76,24 @@ namespace BootBoxShared
             if (IsPlainDirectory(path) && Directory.GetFileSystemEntries(path).Length == 0) Directory.Delete(path);
         }
 
+        // 제거가 중간에 실패해도 다시 시도할 수 있도록, 마지막에 지우는 해시 파일로도 판단한다
+        public static bool IsInstallFolder(string dir)
+        {
+            return IsPlainDirectory(dir) && (File.Exists(Path.Combine(dir, "BootBox.exe")) || File.Exists(Path.Combine(dir, HashFile)));
+        }
+
+        // 폴더 이름을 직접 정했다면 다른 파일이 섞여 있을 수 있으므로 BootBox가 만든 것만 지운다
+        public static void DeleteUserFiles(string dir)
+        {
+            foreach (string name in new string[] { "installers", "logs" })
+            {
+                string path = Path.Combine(dir, name);
+                if (IsPlainDirectory(path)) Directory.Delete(path, true);
+            }
+            DeleteFile(Path.Combine(dir, "apps.json"));
+            foreach (string backup in Directory.GetFiles(dir, "apps.json.bak-*")) DeleteFile(backup);
+        }
+
         // 프로그램 파일만 삭제한다. 실행 중인 Uninstall.exe 는 호출 쪽에서 keepUninstaller 로 남긴다.
         public static void RemoveProgramFiles(string dir, bool keepUninstaller)
         {

@@ -123,6 +123,22 @@ namespace BootBoxUninstaller
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
+            // 계속하면 실행 중인 BootBox가 종료되므로, 프로그램을 설치하는 중이면 먼저 묻는다
+            if (!elevatedConfirmed && BootBoxShared.InstallSignal.IsActive())
+            {
+                if (silent) return 1;
+                DialogResult stop = MessageBox.Show(
+                    en
+                        ? "BootBox is installing programs right now.\nContinuing closes BootBox and stops the installation.\n\nContinue anyway?"
+                        : "BootBox가 지금 프로그램을 설치하고 있습니다.\n계속하면 BootBox가 종료되고 설치가 중단됩니다.\n\n그래도 계속하시겠습니까?",
+                    en ? "Installation In Progress" : "설치 진행 중",
+                    MessageBoxButtons.YesNo,
+                    MessageBoxIcon.Warning,
+                    MessageBoxDefaultButton.Button2
+                );
+                if (stop != DialogResult.Yes) return 0;
+            }
+
             if (!silent && !elevatedConfirmed)
             {
                 DialogResult ans = MessageBox.Show(
@@ -181,6 +197,32 @@ namespace BootBoxUninstaller
             }
 
             StopRunningBootBoxAt(cleanInstallDir);
+
+            // 파일을 먼저 지운다. 실패하면 앱 목록에 남겨 두어 다시 제거할 수 있게 한다.
+            bool isInstallFolder = BootBoxShared.UserData.IsInstallFolder(cleanInstallDir);
+            if (isInstallFolder)
+            {
+                try
+                {
+                    if (deleteAll) BootBoxShared.UserData.DeleteUserFiles(cleanInstallDir);
+                    BootBoxShared.UserData.RemoveProgramFiles(cleanInstallDir, true);
+                }
+                catch (Exception ex)
+                {
+                    if (!silent)
+                    {
+                        MessageBox.Show(
+                            (en
+                                ? "Some files could not be deleted. Close any program using this folder, then uninstall again.\n\n"
+                                : "일부 파일을 삭제하지 못했습니다. 이 폴더를 사용하는 프로그램을 닫고 다시 제거해 주세요.\n\n") + ex.Message,
+                            en ? "Uninstall Not Finished" : "제거를 마치지 못함",
+                            MessageBoxButtons.OK,
+                            MessageBoxIcon.Warning
+                        );
+                    }
+                    return 1;
+                }
+            }
 
             try
             {
@@ -246,30 +288,15 @@ namespace BootBoxUninstaller
                 );
             }
 
-            // 안전 가드: 실제 BootBox 설치 폴더이고 심볼릭 링크/특수문자가 없을 때만 지연 삭제 실행
-            string folderName = Path.GetFileName(cleanInstallDir) ?? "";
-            bool hasBootBoxExe = File.Exists(Path.Combine(cleanInstallDir, "BootBox.exe"));
-            bool isReparse = Directory.Exists(cleanInstallDir) &&
-                             ((File.GetAttributes(cleanInstallDir) & FileAttributes.ReparsePoint) != 0);
+            // 실행 중인 Uninstall.exe는 스스로 지울 수 없어 잠시 뒤에 지운다. 폴더는 비어 있을 때만 삭제된다.
             bool hasUnsafeCmdChars = cleanInstallDir.IndexOfAny(new char[] { '"', '%', '&', '|', ';', '^', '<', '>', '\r', '\n' }) >= 0;
-
-            if (hasBootBoxExe && !isReparse && !hasUnsafeCmdChars &&
-                folderName.Equals("BootBox", StringComparison.OrdinalIgnoreCase))
+            if (isInstallFolder && !hasUnsafeCmdChars)
             {
                 try
                 {
                     ProcessStartInfo psi = new ProcessStartInfo();
-                    psi.FileName = "cmd.exe";
-                    if (deleteAll)
-                    {
-                        psi.Arguments = string.Format("/d /c ping 127.0.0.1 -n 2 >nul & rmdir /s /q \"{0}\"", cleanInstallDir);
-                    }
-                    else
-                    {
-                        // 사용자 파일은 남기고, 폴더는 비어 있을 때만 삭제된다
-                        BootBoxShared.UserData.RemoveProgramFiles(cleanInstallDir, true);
-                        psi.Arguments = string.Format("/d /c ping 127.0.0.1 -n 2 >nul & del /f /q \"{0}\\Uninstall.exe\" & rmdir \"{0}\"", cleanInstallDir);
-                    }
+                    psi.FileName = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+                    psi.Arguments = string.Format("/d /c ping 127.0.0.1 -n 2 >nul & del /f /q \"{0}\\Uninstall.exe\" & rmdir \"{0}\"", cleanInstallDir);
                     psi.WorkingDirectory = Environment.SystemDirectory;
                     psi.CreateNoWindow = true;
                     psi.UseShellExecute = false;

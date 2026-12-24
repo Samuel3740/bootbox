@@ -63,7 +63,7 @@ Write-Output "[1/4] Compiling BootBox.exe..."
     "/r:$WpfDir\WindowsBase.dll" `
     "/r:$WpfDir\PresentationCore.dll" `
     "/r:$WpfDir\PresentationFramework.dll" `
-    "$SrcDir\BootBoxApp.cs" "$SrcDir\AssemblyInfo.cs" "$SrcDir\ProtectedPaths.cs" "$SrcDir\StandardUser.cs" "$SrcDir\HiddenConsole.cs"
+    "$SrcDir\BootBoxApp.cs" "$SrcDir\AssemblyInfo.cs" "$SrcDir\ProtectedPaths.cs" "$SrcDir\StandardUser.cs" "$SrcDir\HiddenConsole.cs" "$SrcDir\InstallSignal.cs"
 if ($LASTEXITCODE -ne 0) { throw "Failed to compile BootBox.exe" }
 
 # 2. Compile Uninstall.exe
@@ -73,7 +73,7 @@ Write-Output "[2/4] Compiling Uninstall.exe..."
     "/win32icon:$IconPath" `
     "/win32manifest:$ManifestPath" `
     /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
-    "$SrcDir\Uninstaller.cs" "$SrcDir\AssemblyInfo.cs" "$SrcDir\UserData.cs"
+    "$SrcDir\Uninstaller.cs" "$SrcDir\AssemblyInfo.cs" "$SrcDir\UserData.cs" "$SrcDir\InstallSignal.cs"
 if ($LASTEXITCODE -ne 0) { throw "Failed to compile Uninstall.exe" }
 
 # 설치 파일 안에 들어가기 전에 서명해야 설치된 프로그램도 서명된 상태가 된다
@@ -112,7 +112,7 @@ Write-Output "[4/4] Compiling dist\BootBox_Setup.exe..."
     "/r:$WpfDir\WindowsBase.dll" `
     "/r:$WpfDir\PresentationCore.dll" `
     "/r:$WpfDir\PresentationFramework.dll" `
-    "$SrcDir\Installer.cs" "$SrcDir\AssemblyInfo.cs" "$SrcDir\UserData.cs" "$SrcDir\ProtectedPaths.cs"
+    "$SrcDir\Installer.cs" "$SrcDir\AssemblyInfo.cs" "$SrcDir\UserData.cs" "$SrcDir\ProtectedPaths.cs" "$SrcDir\InstallSignal.cs"
 if ($LASTEXITCODE -ne 0) { throw "Failed to compile BootBox_Setup.exe" }
 Invoke-CodeSign $SetupExe
 
@@ -147,4 +147,19 @@ if ($RunTests) {
     if (-not (Test-Path $marker)) { throw "Uninstall verification failed: user installer file was deleted" }
     Remove-Item -Path $verifyDir -Recurse -Force
     Write-Output "UNINSTALL_TEST_OK: Program files removed, user files kept"
+
+    # "모두 삭제": 폴더 이름이 BootBox가 아니어도 BootBox 파일은 모두 지우고, 같은 폴더의 다른 파일은 남겨야 한다
+    $customDir = Join-Path $BuildDir "verify custom"
+    $p5 = Start-Process -FilePath $SetupExe -ArgumentList "--test-install `"$customDir`"" -Wait -PassThru
+    if ($p5.ExitCode -ne 0) { throw "Installer --test-install failed with code $($p5.ExitCode)" }
+    Set-Content -Path (Join-Path $customDir "installers\user-marker.txt") -Value "delete"
+    Add-Content -Path (Join-Path $customDir "apps.json") -Value " "
+    New-Item -ItemType Directory -Path (Join-Path $customDir "other-app") | Out-Null
+    Set-Content -Path (Join-Path $customDir "other-app\keep.txt") -Value "keep"
+    $p6 = Start-Process -FilePath $SetupExe -ArgumentList "--test-uninstall `"$customDir`" --delete-all" -Wait -PassThru
+    if ($p6.ExitCode -ne 0) { throw "Installer --test-uninstall --delete-all failed with code $($p6.ExitCode)" }
+    $left = @(Get-ChildItem $customDir -Recurse -File | ForEach-Object { $_.Name }) -join ","
+    if ($left -ne "keep.txt") { throw "Delete-all verification failed: files left: $left" }
+    Remove-Item -Path $customDir -Recurse -Force
+    Write-Output "DELETE_ALL_TEST_OK: BootBox files removed, other files kept"
 }
