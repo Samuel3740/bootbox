@@ -235,35 +235,37 @@ namespace BootBoxShared
         private const string Family = "Microsoft.DesktopAppInstaller_8wekyb3d8bbwe";
         private const uint IO_REPARSE_TAG_APPEXECLINK = 0x8000001B;
 
-        // PATH는 일반 프로그램도 바꿀 수 있으므로 찾지 않고, Windows가 만든 실행 링크만 확인해서 쓴다
+        // PATH는 일반 프로그램도 바꿀 수 있으므로 찾지 않는다. 실행 링크도 나중에 바뀔 수 있어, 링크가 가리키는 보호된 파일을 돌려준다.
         public static string Resolve()
         {
             string apps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"Microsoft\WindowsApps");
             foreach (string path in new string[] { Path.Combine(apps, "winget.exe"), Path.Combine(apps, Family, "winget.exe") })
             {
-                if (IsGenuine(path)) return path;
+                string target = ReadTarget(path);
+                if (target != null && File.Exists(target)) return target;
             }
             return null;
         }
 
-        // Program Files\WindowsApps(관리자도 함부로 못 바꾸는 폴더) 안의 Microsoft 앱 설치 관리자를 가리키는 링크인지 확인
-        public static bool IsGenuine(string path)
+        // Program Files\WindowsApps(관리자도 함부로 못 바꾸는 폴더) 안의 Microsoft 앱 설치 관리자를 가리키는 링크일 때만 그 경로를 돌려준다
+        public static string ReadTarget(string path)
         {
             byte[] buf = new byte[16384];
             int size;
             using (SafeFileHandle h = CreateFile(path, 0, 7, IntPtr.Zero, 3 /* open existing */, 0x02200000 /* reparse point itself */, IntPtr.Zero))
             {
-                if (h.IsInvalid || !DeviceIoControl(h, 0x900A8 /* FSCTL_GET_REPARSE_POINT */, IntPtr.Zero, 0, buf, buf.Length, out size, IntPtr.Zero)) return false;
+                if (h.IsInvalid || !DeviceIoControl(h, 0x900A8 /* FSCTL_GET_REPARSE_POINT */, IntPtr.Zero, 0, buf, buf.Length, out size, IntPtr.Zero)) return null;
             }
-            if (size < 12 || BitConverter.ToUInt32(buf, 0) != IO_REPARSE_TAG_APPEXECLINK) return false;
+            if (size < 12 || BitConverter.ToUInt32(buf, 0) != IO_REPARSE_TAG_APPEXECLINK) return null;
 
             // 8바이트 헤더, 4바이트 버전, 이어서 패키지 이름 / 앱 ID / 실행 파일 경로
             string[] parts = Encoding.Unicode.GetString(buf, 12, size - 12).Split('\0');
-            if (parts.Length < 3 || !parts[0].Equals(Family, StringComparison.OrdinalIgnoreCase)) return false;
+            if (parts.Length < 3 || !parts[0].Equals(Family, StringComparison.OrdinalIgnoreCase)) return null;
             string prefix = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), @"WindowsApps\Microsoft.DesktopAppInstaller_");
-            return parts[2].IndexOf("..", StringComparison.Ordinal) < 0
+            bool genuine = parts[2].IndexOf("..", StringComparison.Ordinal) < 0
                 && parts[2].StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
                 && parts[2].EndsWith(@"__8wekyb3d8bbwe\winget.exe", StringComparison.OrdinalIgnoreCase);
+            return genuine ? parts[2] : null;
         }
     }
 }

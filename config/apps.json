@@ -16,6 +16,10 @@
       "Microsoft.VCRedist.2015+.x64",
       "Microsoft.VCRedist.2015+.x86"
     ],
+    "detectAll": true,
+    "detectPaths": [
+      "%SystemRoot%\\SysWOW64\\vcruntime140.dll"
+    ],
     "detectRegistryPattern": "Microsoft Visual C\\+\\+ (2015-2022|v14) Redistributable \\(x64\\)"
   },
   {
@@ -299,7 +303,10 @@
     ],
     "detectPipPackages": [
       "pytest",
-      "ruff"
+      "ruff",
+      "mypy",
+      "ipython",
+      "virtualenv"
     ]
   },
   {
@@ -325,7 +332,11 @@
     ],
     "detectPipPackages": [
       "numpy",
-      "pyserial"
+      "scipy",
+      "matplotlib",
+      "pandas",
+      "pyserial",
+      "requests"
     ]
   },
   {
@@ -354,8 +365,11 @@
     "postPathAdd": [
       "C:\\msys64\\ucrt64\\bin"
     ],
+    "detectAll": true,
     "detectPaths": [
-      "C:\\msys64\\ucrt64\\bin\\g++.exe"
+      "C:\\msys64\\ucrt64\\bin\\g++.exe",
+      "C:\\msys64\\ucrt64\\bin\\gdb.exe",
+      "C:\\msys64\\usr\\bin\\make.exe"
     ]
   },
   {
@@ -378,11 +392,10 @@
     "postPathAdd": [
       "%ProgramFiles%\\CMake\\bin"
     ],
+    "detectAll": true,
     "detectCommands": [
-      "cmake"
-    ],
-    "detectPaths": [
-      "%ProgramFiles%\\CMake\\bin\\cmake.exe"
+      "cmake",
+      "ninja"
     ]
   },
   {
@@ -474,7 +487,11 @@
     "detectVscodeExtensions": [
       "ms-vscode-remote.remote-ssh",
       "ms-vscode.cpptools-extension-pack",
-      "ms-python.python"
+      "ms-vscode.cmake-tools",
+      "ms-python.python",
+      "ms-python.vscode-pylance",
+      "anthropic.claude-code",
+      "google.geminicodeassist"
     ]
   },
   {
@@ -699,8 +716,9 @@
       "VisualStudioToolsForUnity.vstuc"
     ],
     "detectVscodeExtensions": [
-      "VisualStudioToolsForUnity.vstuc",
-      "ms-dotnettools.csdevkit"
+      "ms-dotnettools.csharp",
+      "ms-dotnettools.csdevkit",
+      "VisualStudioToolsForUnity.vstuc"
     ]
   },
   {

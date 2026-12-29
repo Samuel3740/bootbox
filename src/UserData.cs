@@ -5,6 +5,48 @@ using System.Security.Cryptography;
 
 namespace BootBoxShared
 {
+    // 사용자 폴더의 바로가기. 관리자 권한으로 쓰거나 지우면 폴더 연결(정션)에 속아 다른 파일을 건드릴 수 있어 일반 권한으로 처리한다.
+    internal static class UserShortcuts
+    {
+        private static string Desktop
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "BootBox.lnk"); }
+        }
+
+        private static string StartMenu
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "BootBox.lnk"); }
+        }
+
+        public static void CopyToDesktop(string link)
+        {
+            RunCmd("copy /y \"" + link + "\" \"" + Desktop + "\"");
+        }
+
+        public static void DeleteFromStartMenu()
+        {
+            RunCmd("del /f /q \"" + StartMenu + "\"");
+        }
+
+        public static void DeleteAll()
+        {
+            RunCmd("del /f /q \"" + Desktop + "\" \"" + StartMenu + "\"");
+        }
+
+        // 바로가기를 처리하지 못해도 설치와 제거는 계속한다
+        private static void RunCmd(string command)
+        {
+            try
+            {
+                using (StandardUserProcess p = StandardUserProcess.Start(Path.Combine(Environment.SystemDirectory, "cmd.exe"), "/d /c " + command, null))
+                {
+                    p.WaitForExit();
+                }
+            }
+            catch { }
+        }
+    }
+
     internal static class UserData
     {
         private const string HashFile = "apps.default.sha256";

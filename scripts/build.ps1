@@ -72,8 +72,8 @@ Write-Output "[2/4] Compiling Uninstall.exe..."
     "/out:$PayloadDir\Uninstall.exe" `
     "/win32icon:$IconPath" `
     "/win32manifest:$ManifestPath" `
-    /r:System.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
-    "$SrcDir\Uninstaller.cs" "$SrcDir\AssemblyInfo.cs" "$SrcDir\UserData.cs" "$SrcDir\InstallSignal.cs"
+    /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
+    "$SrcDir\Uninstaller.cs" "$SrcDir\AssemblyInfo.cs" "$SrcDir\UserData.cs" "$SrcDir\ProtectedPaths.cs" "$SrcDir\StandardUser.cs" "$SrcDir\InstallSignal.cs"
 if ($LASTEXITCODE -ne 0) { throw "Failed to compile Uninstall.exe" }
 
 # 설치 파일 안에 들어가기 전에 서명해야 설치된 프로그램도 서명된 상태가 된다
@@ -87,6 +87,9 @@ Copy-Item $IconPath (Join-Path $PayloadDir "bootbox.ico") -Force
 Copy-Item (Join-Path $RepoRoot "README.md"), (Join-Path $RepoRoot "README.ko.md") $PayloadDir -Force
 
 $guideText = @(
+    "Put installer files (.exe / .msi) here for apps that winget does not have.",
+    "Example: BootBox runs an easyDSP installer placed here. Without one, it opens the official download page.",
+    "",
     "이 폴더(installers)는 winget을 지원하지 않는 전용 설치 파일(.exe / .msi)을 보관하는 곳입니다.",
     "예: easyDSP 설치 파일을 넣어두면 BootBox에서 자동 실행되며, 파일이 없으면 공식 다운로드 페이지를 열어줍니다."
 ) -join "`r`n"
@@ -112,7 +115,7 @@ Write-Output "[4/4] Compiling dist\BootBox_Setup.exe..."
     "/r:$WpfDir\WindowsBase.dll" `
     "/r:$WpfDir\PresentationCore.dll" `
     "/r:$WpfDir\PresentationFramework.dll" `
-    "$SrcDir\Installer.cs" "$SrcDir\AssemblyInfo.cs" "$SrcDir\UserData.cs" "$SrcDir\ProtectedPaths.cs" "$SrcDir\InstallSignal.cs"
+    "$SrcDir\Installer.cs" "$SrcDir\AssemblyInfo.cs" "$SrcDir\UserData.cs" "$SrcDir\ProtectedPaths.cs" "$SrcDir\StandardUser.cs" "$SrcDir\InstallSignal.cs"
 if ($LASTEXITCODE -ne 0) { throw "Failed to compile BootBox_Setup.exe" }
 Invoke-CodeSign $SetupExe
 

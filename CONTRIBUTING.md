@@ -59,7 +59,7 @@ Add an entry to [`config/apps.json`](config/apps.json):
 - Keep `defaultChecked` set to `false`.
 - `sizeMB` is the approximate installed size in MB, used for the size estimate.
 - Confirm the package ID with `winget show --exact --id <package ID> --source winget`.
-- Add at least one detection rule (`detectPaths`, `detectCommands`, or `detectRegistryPattern`). Otherwise BootBox cannot show the app as installed.
+- Add at least one detection rule (`detectPaths`, `detectCommands`, or `detectRegistryPattern`). Otherwise BootBox cannot show the app as installed. One matching rule is enough; add `"detectAll": true` when every rule must match, for example for an item that installs two programs.
 - If winget does not have the app, use the `local-or-url` type with an official `https://` page. See `easydsp` for an example.
 - Update the item count and table in both `README.md` and `README.ko.md`.
 

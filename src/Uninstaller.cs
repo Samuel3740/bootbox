@@ -196,6 +196,23 @@ namespace BootBoxUninstaller
                 }
             }
 
+            // 다른 위치의 파일을 관리자 권한으로 지우면 폴더 연결(정션)에 속을 수 있다
+            if (IsAdministrator() && !BootBoxShared.ProtectedPaths.IsUnderProgramFiles(cleanInstallDir))
+            {
+                if (!silent)
+                {
+                    MessageBox.Show(
+                        (en
+                            ? "With administrator rights, only a BootBox inside Program Files can be uninstalled. Delete this folder yourself:\n"
+                            : "관리자 권한으로는 Program Files 안의 BootBox만 제거할 수 있습니다. 이 폴더는 직접 삭제해 주세요:\n") + cleanInstallDir,
+                        en ? "Uninstall BootBox" : "BootBox 제거",
+                        MessageBoxButtons.OK,
+                        MessageBoxIcon.Warning
+                    );
+                }
+                return 1;
+            }
+
             StopRunningBootBoxAt(cleanInstallDir);
 
             // 파일을 먼저 지운다. 실패하면 앱 목록에 남겨 두어 다시 제거할 수 있게 한다.
@@ -224,25 +241,7 @@ namespace BootBoxUninstaller
                 }
             }
 
-            try
-            {
-                string desktopShortcut = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
-                    "BootBox.lnk"
-                );
-                if (File.Exists(desktopShortcut)) File.Delete(desktopShortcut);
-            }
-            catch { }
-
-            try
-            {
-                string startMenuShortcut = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.Programs),
-                    "BootBox.lnk"
-                );
-                if (File.Exists(startMenuShortcut)) File.Delete(startMenuShortcut);
-            }
-            catch { }
+            BootBoxShared.UserShortcuts.DeleteAll();
 
             if (IsAdministrator())
             {

@@ -319,6 +319,7 @@ namespace BootBox
         [DataMember(Name = "filePattern")] public string FilePattern;
         [DataMember(Name = "url")] public string Url;
         [DataMember(Name = "postPathAdd")] public string[] PostPathAdd;
+        [DataMember(Name = "detectAll")] public bool DetectAll; // 아래 규칙이 모두 맞아야 설치된 것으로 본다
         [DataMember(Name = "detectPaths")] public string[] DetectPaths;
         [DataMember(Name = "detectCommands")] public string[] DetectCommands;
         [DataMember(Name = "detectRegistryPattern")] public string DetectRegistryPattern;
@@ -2797,7 +2798,7 @@ namespace BootBox
         public void OpenInstallersFolder()
         {
             string openDir = Directory.Exists(_installersDir) ? _installersDir : _appDir;
-            ProcessStartInfo psi = new ProcessStartInfo("explorer.exe", "\"" + openDir + "\"");
+            ProcessStartInfo psi = new ProcessStartInfo(ExplorerExe, "\"" + openDir + "\"");
             psi.WorkingDirectory = Environment.SystemDirectory;
             psi.UseShellExecute = false;
             Process.Start(psi);
@@ -2805,7 +2806,7 @@ namespace BootBox
 
         public void OpenAppsJsonInNotepad(Window ownerWindow)
         {
-            ProcessStartInfo psi = new ProcessStartInfo("notepad.exe", "\"" + _appsJsonPath + "\"");
+            ProcessStartInfo psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "notepad.exe"), "\"" + _appsJsonPath + "\"");
             psi.WorkingDirectory = Environment.SystemDirectory;
             psi.UseShellExecute = false;
             Process.Start(psi);
@@ -3376,7 +3377,8 @@ namespace BootBox
                         if (File.Exists(candidate))
                         {
                             if (cmdName.StartsWith("python", StringComparison.OrdinalIgnoreCase) &&
-                                candidate.IndexOf("\\WindowsApps\\", StringComparison.OrdinalIgnoreCase) >= 0)
+                                (candidate.IndexOf("\\WindowsApps\\", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                 candidate.IndexOf("\\msys64\\", StringComparison.OrdinalIgnoreCase) >= 0)) // gdb용 Python에는 pip이 없다
                             {
                                 continue;
                             }
@@ -3721,34 +3723,30 @@ namespace BootBox
                 return hasWorkload;
             }
 
-            if (item.DetectPaths != null)
+            bool anyFound = false, anyMissing = false;
+            foreach (string raw in item.DetectPaths ?? new string[0])
             {
-                foreach (string raw in item.DetectPaths)
-                {
-                    if (PathExistsWithWildcard(raw)) return true;
-                }
+                if (PathExistsWithWildcard(raw)) anyFound = true;
+                else anyMissing = true;
             }
-
-            if (item.DetectCommands != null)
+            foreach (string cmd in item.DetectCommands ?? new string[0])
             {
-                foreach (string cmd in item.DetectCommands)
-                {
-                    if (FindCommandInPath(cmd) != null) return true;
-                }
+                if (FindCommandInPath(cmd) != null) anyFound = true;
+                else anyMissing = true;
             }
-
             if (!string.IsNullOrWhiteSpace(item.DetectRegistryPattern))
             {
+                bool matched = false;
                 try
                 {
                     Regex rx = new Regex(item.DetectRegistryPattern, RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
-                    foreach (string r in regNames)
-                    {
-                        if (rx.IsMatch(r)) return true;
-                    }
+                    matched = regNames.Exists(delegate(string r) { return rx.IsMatch(r); });
                 }
                 catch { }
+                if (matched) anyFound = true;
+                else anyMissing = true;
             }
+            if (anyFound && !(item.DetectAll && anyMissing)) return true;
 
             if (item.DetectPipPackages != null && item.DetectPipPackages.Length > 0)
             {
@@ -3932,6 +3930,12 @@ namespace BootBox
             }
         }
 
+        // 이름만 쓰면 현재 폴더의 가짜 파일이 관리자 권한으로 실행될 수 있어 전체 경로를 쓴다
+        private static string ExplorerExe
+        {
+            get { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe"); }
+        }
+
         private static string CmdExe
         {
             get { return Path.Combine(Environment.SystemDirectory, "cmd.exe"); }
@@ -4031,8 +4035,15 @@ namespace BootBox
                 sb.Append(" --silent");
             }
 
+            wingetExe = ResolveWingetExe() ?? wingetExe; // 설치 도중 앱 설치 관리자가 업데이트되면 경로가 바뀐다
             AppendLog("Running winget install: " + packageId);
             int code = RunWithProgress(wingetExe, sb.ToString(), "Preparing", packageId);
+            if (code == unchecked((int)0x8A15007D)) // ADMIN_CONTEXT_ACTION_PROHIBITED
+            {
+                // 관리자 권한의 winget은 uv, Ninja 같은 단독 실행 파일을 모든 사용자용(Program Files)으로만 설치한다
+                AppendLog("  -> winget cannot install this package for one user as administrator; installing for all users instead...");
+                code = RunWithProgress(wingetExe, sb.ToString() + " --scope machine", "Preparing", packageId);
+            }
             StepResult result = InterpretWingetExit(code);
             if (code != 0) AppendLog(string.Format("  -> {0}: {1} (winget exit code {2})", packageId, result.StatusText, code));
             return result;
@@ -4048,13 +4059,13 @@ namespace BootBox
                 case 1641:
                 case unchecked((int)0x8A150109): // INSTALL_REBOOT_REQUIRED_TO_FINISH (예전 winget만 오류로 돌려준다)
                 case unchecked((int)0x8A15010B): // INSTALL_REBOOT_INITIATED
-                    return new StepResult(true, "완료(재부팅 권장)", "Done (Reboot Rec.)");
+                    return new StepResult(true, "완료(재부팅 권장)", "Done, reboot");
                 case unchecked((int)0x8A15002B): // UPDATE_NOT_APPLICABLE
                 case unchecked((int)0x8A150061): // PACKAGE_ALREADY_INSTALLED
                 case unchecked((int)0x8A15010D): // INSTALL_ALREADY_INSTALLED
-                    return new StepResult(true, "이미 설치됨", "Already Installed");
+                    return new StepResult(true, "이미 설치됨", "Up to date");
                 case unchecked((int)0x8A15010A): // INSTALL_REBOOT_REQUIRED_FOR_INSTALL
-                    return new StepResult(false, "재부팅 후 재시도", "Restart Windows, then retry");
+                    return new StepResult(false, "재부팅 후 재시도", "Restart first");
                 default:
                     return new StepResult(false, string.Format("실패({0})", code), string.Format("Failed({0})", code));
             }
@@ -4081,7 +4092,7 @@ namespace BootBox
                         if (!string.IsNullOrWhiteSpace(withWorkload))
                         {
                             AppendLog("  -> Visual Studio workload is already installed: " + item.VsWorkload);
-                            return new StepResult(true, "이미 설치됨", "Already Installed");
+                            return new StepResult(true, "이미 설치됨", "Up to date");
                         }
 
                         string existingVsPath = QueryVsWhereInstallationPath(null);
@@ -4094,7 +4105,7 @@ namespace BootBox
                             AppendLog("Existing Visual Studio detected; modifying installation to add workload: " + item.VsWorkload);
                             AppendLog("Note: Visual Studio Installer progress window may appear.");
                             string modArgs = string.Format(
-                                "modify --installPath \"{0}\" --add {1} --includeRecommended --passive --norestart --wait",
+                                "modify --installPath \"{0}\" --add {1} --includeRecommended --passive --norestart",
                                 existingVsPath.TrimEnd('\\'),
                                 item.VsWorkload
                             );
@@ -4109,9 +4120,14 @@ namespace BootBox
                             }
                             if (modCode == 3010 || modCode == 1641)
                             {
-                                return new StepResult(true, "완료(재부팅 권장)", "Done (Reboot Rec.)");
+                                return new StepResult(true, "완료(재부팅 권장)", "Done, reboot");
                             }
                             AppendLog(string.Format("  -> Visual Studio modify exit code: {0} ({1})", modCode, item.VsWorkload));
+                            if (modCode == 8006) // Visual Studio가 켜져 있음
+                            {
+                                AppendLog("  -> Visual Studio is open. Save your work, close it, then install this item again.");
+                                return new StepResult(false, "VS 실행 중", "VS is open");
+                            }
                             return new StepResult(false, string.Format("실패({0})", modCode), string.Format("Failed({0})", modCode));
                         }
                     }
@@ -4138,7 +4154,7 @@ namespace BootBox
                             return new StepResult(false, "강제 중단됨", "Force Stopped");
                         }
                         StepResult res = RunWingetPackage(wingetExe, pkgId, item.WingetVersion, item.OverrideArgs);
-                        last = res;
+                        if (last.Success) last = res; // 실패가 있으면 첫 번째 실패 이유를 보여 준다
                         if (!res.Success) allOk = false;
                     }
                 }
@@ -4249,8 +4265,10 @@ namespace BootBox
 
                 string pkgs = string.Join(" ", validPacman.ToArray());
                 AppendLog("Installing the C/C++ toolchain with MSYS2 pacman: " + pkgs);
+                // 강제 중단된 pacman이 남긴 잠금 파일이 있으면 다시 설치할 수 없다
+                string unlock = Process.GetProcessesByName("pacman").Length == 0 ? "rm -f /var/lib/pacman/db.lck; " : "";
                 // pacman은 Windows 언어를 따르므로 영어로 고정한다
-                int pc = RunAsStandardUser(msysBash, "-lc \"LC_ALL=C.UTF-8 pacman -Sy --noconfirm --needed " + pkgs + "\"");
+                int pc = RunAsStandardUser(msysBash, "-lc \"" + unlock + "LC_ALL=C.UTF-8 pacman -Sy --noconfirm --needed " + pkgs + "\"");
                 if (pc != 0) return new StepResult(false, string.Format("pacman 오류({0})", pc), string.Format("pacman error({0})", pc));
 
                 if (item.PostPathAdd != null && !_dryRun)
@@ -4272,7 +4290,7 @@ namespace BootBox
                 if (py == null && !_dryRun)
                 {
                     AppendLog("Error: Python is not installed. Also select 'Python 3.12'.");
-                    return new StepResult(false, "Python 필요", "Python required");
+                    return new StepResult(false, "Python 필요", "Needs Python");
                 }
 
                 List<string> validPip = new List<string>();
@@ -4300,7 +4318,7 @@ namespace BootBox
                 if (codeCmd == null && !_dryRun)
                 {
                     AppendLog("Error: VS Code is not installed. Also select 'Visual Studio Code'.");
-                    return new StepResult(false, "VS Code 필요", "VS Code required");
+                    return new StepResult(false, "VS Code 필요", "Needs VS Code");
                 }
 
                 int failed = 0;
@@ -4364,6 +4382,8 @@ namespace BootBox
                     if (!_dryRun)
                     {
                         if (ext == ".exe" || ext == ".msi")
+                        // 서명을 보여 주고 실행할 때까지 다른 프로그램이 파일을 바꾸지 못하게 잡아 둔다
+                        using (new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.Read))
                         {
                             bool signedOk;
                             string signerInfo, signerInfoEn;
@@ -4424,7 +4444,24 @@ namespace BootBox
                                 runLocal.FileName = target;
                                 runLocal.WorkingDirectory = Environment.SystemDirectory;
                                 runLocal.UseShellExecute = true;
-                                Process.Start(runLocal);
+                                if (Program.IsAdministrator())
+                                {
+                                    // 파일 연결은 일반 프로그램도 바꿀 수 있으므로 관리자 권한일 때는 거치지 않는다
+                                    runLocal.UseShellExecute = false;
+                                    if (ext == ".msi")
+                                    {
+                                        runLocal.FileName = Path.Combine(Environment.SystemDirectory, "msiexec.exe");
+                                        runLocal.Arguments = "/i \"" + target + "\"";
+                                    }
+                                }
+                                Process started = Process.Start(runLocal);
+                                if (ext == ".msi" && started != null)
+                                {
+                                    // msiexec는 시작한 뒤에 파일을 읽으므로 끝날 때까지 잡아 둔다
+                                    FileStream held = new FileStream(target, FileMode.Open, FileAccess.Read, FileShare.Read);
+                                    started.Exited += delegate { held.Dispose(); };
+                                    started.EnableRaisingEvents = true;
+                                }
                             }
                             catch (Exception ex)
                             {
@@ -4439,7 +4476,7 @@ namespace BootBox
                         }
                         else
                         {
-                            ProcessStartInfo selPsi = new ProcessStartInfo("explorer.exe", "/select,\"" + target + "\"");
+                            ProcessStartInfo selPsi = new ProcessStartInfo(ExplorerExe, "/select,\"" + target + "\"");
                             selPsi.WorkingDirectory = Environment.SystemDirectory;
                             selPsi.UseShellExecute = false;
                             Process.Start(selPsi);
@@ -4603,6 +4640,11 @@ namespace BootBox
                     remainingIds.Add(t.Item.Id);
                 }
             }
+            // 이번에 고르지 않은 이전 미완료 항목도 이어하기 목록에 남긴다
+            foreach (string id in _resumeCandidateIds)
+            {
+                if (!remainingIds.Contains(id)) remainingIds.Add(id);
+            }
 
             if (!_dryRun)
             {
@@ -4724,7 +4766,7 @@ namespace BootBox
                     else
                     {
                         failCount++;
-                        failedNames.Add(itemName);
+                        failedNames.Add(itemName + ": " + AppLang.T(result.StatusKo, result.StatusText));
                         string[] lastOutput;
                         lock (_recentOutput) lastOutput = _recentOutput.ToArray();
                         if (lastOutput.Length > 0) AppendLog("  Last output:");
@@ -4740,8 +4782,8 @@ namespace BootBox
                     Window.Dispatcher.Invoke(new Action(delegate
                     {
                         if (needsManual) card.SetMissingStatus("설치 필요", "Needs Setup");
-                        else if (result.Success) card.SetInstalledStatus(result.StatusKo, "Done");
-                        else card.SetErrorStatus(result.StatusKo, "Failed");
+                        else if (result.Success) card.SetInstalledStatus(result.StatusKo, result.StatusText);
+                        else card.SetErrorStatus(result.StatusKo, result.StatusText);
                         _progressBar.Value = stepIdx;
                         int pct = (int)Math.Round((stepIdx * 100.0) / targets.Count);
                         _lblProgressPct.Text = string.Format("{0}% ({1}/{2})", pct, stepIdx, targets.Count);
@@ -4763,6 +4805,7 @@ namespace BootBox
                 AppendLog("============================================================");
                 AppendLog(string.Format(" Summary: OK={0}, FAIL={1}, MANUAL={2}, REMAINING={3}", successCount, failCount, manualNames.Count, remainingIds.Count));
                 AppendLog("============================================================");
+                NativeDwm.AllowSystemSleep(); // 결과 창을 닫지 않아도 PC가 절전될 수 있게 한다
 
                 if (_closingConfirmed)
                 {
@@ -4805,7 +4848,7 @@ namespace BootBox
                         {
                             msg.Append("\n\n[Finish Installing Yourself]\n- " + string.Join("\n- ", manualNames.ToArray()));
                         }
-                        if (!_dryRun && remainingIds.Count > 0)
+                        if (_resumeCandidateIds.Count > 0)
                         {
                             msg.Append("\n\n* Unfinished items were auto-saved. You can resume them anytime using the top recovery banner.");
                         }
@@ -4827,7 +4870,7 @@ namespace BootBox
                         {
                             msg.Append("\n\n[직접 설치를 마쳐야 하는 항목]\n- " + string.Join("\n- ", manualNames.ToArray()));
                         }
-                        if (!_dryRun && remainingIds.Count > 0)
+                        if (_resumeCandidateIds.Count > 0)
                         {
                             msg.Append("\n\n* 미완료 항목이 자동 저장되었습니다. 상단 복구 배너에서 원하실 때 선택해 이어서 설치할 수 있습니다.");
                         }
@@ -4865,7 +4908,7 @@ namespace BootBox
         // 관리자 권한일 때, 도구가 실제로 일반 권한(Medium 무결성)으로 실행되고 출력과 종료 코드가 돌아오는지 검증
         private static string CheckStandardUserLaunch()
         {
-            if (BootBoxShared.WingetAlias.IsGenuine(Path.Combine(Environment.SystemDirectory, "cmd.exe")))
+            if (BootBoxShared.WingetAlias.ReadTarget(Path.Combine(Environment.SystemDirectory, "cmd.exe")) != null)
             {
                 throw new InvalidOperationException("winget alias self-test failed: an ordinary file was accepted.");
             }
@@ -5075,6 +5118,20 @@ namespace BootBox
             if (!phasesOk || ps.Phase != "Installing" || ps.Progress != "")
             {
                 throw new InvalidOperationException("Progress summary self-test failed.");
+            }
+
+            AppItem pair = new AppItem();
+            pair.DetectPaths = new string[] { "%SystemRoot%\\System32\\cmd.exe", "%SystemRoot%\\BootBoxNonExistent.exe" };
+            bool anyRule = IsItemInstalled(pair, new List<string>(), null, null, null);
+            pair.DetectAll = true;
+            bool allRule = IsItemInstalled(pair, new List<string>(), null, null, null);
+            pair.DetectPaths = new string[] { pair.DetectPaths[0] };
+            pair.DetectRegistryPattern = EditCatalogDialogController.NamePattern("Arc");
+            if (!anyRule || allRule ||
+                IsItemInstalled(pair, new List<string>(new string[] { "Quick Search Service" }), null, null, null) ||
+                !IsItemInstalled(pair, new List<string>(new string[] { "Arc (x64)" }), null, null, null))
+            {
+                throw new InvalidOperationException("Bundle detection self-test failed.");
             }
 
             if (!PathExistsWithWildcard("%SystemRoot%\\System*\\cmd.exe") ||
@@ -5573,6 +5630,7 @@ namespace BootBox
                 string stdout = "";
                 string errMsg = null;
                 bool timedOut = false;
+                int exitCode = 0;
 
                 try
                 {
@@ -5611,6 +5669,7 @@ namespace BootBox
                         else
                         {
                             proc.WaitForExit();
+                            exitCode = proc.ExitCode;
                         }
                     }
                     lock (outSb) { stdout = outSb.ToString(); }
@@ -5623,6 +5682,10 @@ namespace BootBox
                 List<WingetSearchItem> parsed = (errMsg == null && !timedOut)
                     ? WingetSearchParser.ParseSearchOutput(stdout)
                     : new List<WingetSearchItem>();
+                if (parsed.Count == 0 && errMsg == null && exitCode != 0 && exitCode != unchecked((int)0x8A150014) /* 검색 결과 없음 */)
+                {
+                    errMsg = AppLang.T("인터넷 연결을 확인한 뒤 다시 시도해 주세요. winget 오류 코드: ", "Check your internet connection and try again. winget error code: ") + exitCode;
+                }
 
                 try
                 {
@@ -5696,6 +5759,12 @@ namespace BootBox
             return s.Replace("\\", "\\\\").Replace("\"", "\\\"");
         }
 
+        // 이름이 다른 단어의 일부로 들어 있는 프로그램을 같은 것으로 보지 않게 한다 (Arc와 Search)
+        internal static string NamePattern(string name)
+        {
+            return "(^|[ (])" + Regex.Escape(name) + "($|[ (])";
+        }
+
         private static string MakeSlugId(string raw)
         {
             if (string.IsNullOrWhiteSpace(raw)) return "custom-app";
@@ -5724,7 +5793,7 @@ namespace BootBox
             if (sel == null) return;
 
             string safeId = MakeSlugId(sel.PackageId);
-            string safeRegPattern = Regex.Escape(sel.Name);
+            string safeRegPattern = NamePattern(sel.Name);
             string snippet =
                 "  {\r\n" +
                 "    \"id\": \"" + EscapeJsonString(safeId) + "\",\r\n" +
@@ -5764,7 +5833,7 @@ namespace BootBox
             }
             string fileToken = patCore.Length > 0 ? patCore.ToString() : "SetupFile";
             string safeId = MakeSlugId(fileToken);
-            string safeRegPattern = Regex.Escape(rawName);
+            string safeRegPattern = NamePattern(rawName);
 
             string snippet =
                 "  {\r\n" +
@@ -5823,7 +5892,7 @@ namespace BootBox
                 else if (a.Equals("--selftest", StringComparison.OrdinalIgnoreCase)) selfTest = true;
                 else if (a.Equals("--selftest-out", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
                 {
-                    selfTestOut = args[++i];
+                    selfTestOut = Path.GetFullPath(args[++i]);
                 }
                 else if (a.Equals("--lang", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
                 {
@@ -5831,6 +5900,7 @@ namespace BootBox
                 }
             }
 
+            Directory.SetCurrentDirectory(Environment.SystemDirectory); // 바로가기의 "시작 위치"에 놓인 파일을 불러오지 않게 한다
             AppLang.Initialize(cliLang);
 
             if (!selfTest && !noElevate && !IsAdministrator())

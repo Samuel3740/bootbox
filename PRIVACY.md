@@ -18,12 +18,12 @@ Checking which apps are installed happens only on your PC. BootBox connects to t
 
 These services and the apps you install have their own privacy policies. Some of them, including Microsoft tools, may collect usage data. For winget, see the [Microsoft Privacy Statement](https://privacy.microsoft.com/privacystatement).
 
-When you install a `winget` item, BootBox accepts the package and source agreements for you. Review an app's terms first if they matter to you.
+When you install a `winget` item, BootBox accepts the package and source agreements for you. Searching winget also accepts the source agreement. Review an app's terms first if they matter to you.
 
 ## What stays on your PC
 
 - **Language setting:** in the Windows registry under `HKEY_CURRENT_USER\Software\BootBox`
-- **Install logs and progress:** in the BootBox folder. They can include your Windows user name in file paths.
+- **Install logs and progress:** in the BootBox folder. They can include your Windows user name in file paths. If you run BootBox without administrator rights, they are in `%LOCALAPPDATA%\BootBox\logs` instead, and you delete them yourself.
 - **App list and installer files:** in the BootBox folder
 
 BootBox never uploads these. Uninstalling keeps your logs, edited list, and installer files unless you choose to delete them.

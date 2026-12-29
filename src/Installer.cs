@@ -658,9 +658,7 @@ namespace BootBoxSetup
 
             string defaultDir = InstallerEngine.GetDefaultInstallDirectory();
             string detected = InstallerEngine.DetectInstalledDirectory();
-            string legacyDir = InstallerEngine.GetLegacyPerUserInstallDirectory();
             if (!string.IsNullOrWhiteSpace(detected) &&
-                !detected.Equals(legacyDir, StringComparison.OrdinalIgnoreCase) &&
                 BootBoxShared.ProtectedPaths.IsUnderProgramFiles(detected))
             {
                 _txtInstallDir.Text = detected;
@@ -849,11 +847,10 @@ namespace BootBoxSetup
                 return;
             }
 
-            // Program Files 밖의 예전 설치본이 남으면 바로가기 없이 방치되므로 먼저 제거하게 한다 (구버전 기본 경로는 설치 때 자동 정리)
+            // Program Files 밖의 예전 설치본이 남으면 바로가기 없이 방치되므로 먼저 제거하게 한다
             string existing = InstallerEngine.DetectInstalledDirectory();
             if (!string.IsNullOrWhiteSpace(existing) &&
-                !BootBoxShared.ProtectedPaths.IsUnderProgramFiles(existing) &&
-                !existing.Equals(InstallerEngine.GetLegacyPerUserInstallDirectory(), StringComparison.OrdinalIgnoreCase))
+                !BootBoxShared.ProtectedPaths.IsUnderProgramFiles(existing))
             {
                 MessageBox.Show(
                     Window,
@@ -1121,20 +1118,7 @@ namespace BootBoxSetup
 
         public static string GetDefaultInstallDirectory()
         {
-            string pf = Environment.GetEnvironmentVariable("ProgramW6432");
-            if (string.IsNullOrWhiteSpace(pf))
-            {
-                pf = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-            }
-            return Path.Combine(pf, "BootBox");
-        }
-
-        public static string GetLegacyPerUserInstallDirectory()
-        {
-            return Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                @"Programs\BootBox"
-            );
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "BootBox");
         }
 
         public static bool IsBootBoxInstalledAt(string dir)
@@ -1172,9 +1156,6 @@ namespace BootBoxSetup
 
             string defDir = GetDefaultInstallDirectory();
             if (IsBootBoxInstalledAt(defDir)) return defDir;
-
-            string legacyDir = GetLegacyPerUserInstallDirectory();
-            if (IsBootBoxInstalledAt(legacyDir)) return legacyDir;
 
             return null;
         }
@@ -1368,56 +1349,22 @@ namespace BootBoxSetup
                 "BootBox — Post-Format Essential Apps & Dev Environment Bootstrapper"
             );
 
-            string desktopLink = Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
-                "BootBox.lnk"
-            );
-            if (createDesktopShortcut)
-            {
-                if (onProgress != null) onProgress(82, SetupLang.T("바탕화면 바로가기를 생성하는 중...", "Creating Desktop shortcut..."));
-                CreateShortcut(desktopLink, mainExe, safeTargetDir, shortcutDesc);
-            }
-
             if (createStartMenuShortcut)
             {
-                if (onProgress != null) onProgress(90, SetupLang.T("시작 메뉴 바로가기를 등록하는 중...", "Registering Start Menu shortcut..."));
-                string userStartLink = Path.Combine(
-                    Environment.GetFolderPath(Environment.SpecialFolder.Programs),
+                if (onProgress != null) onProgress(82, SetupLang.T("시작 메뉴와 바탕화면 바로가기를 만드는 중...", "Creating Start Menu and Desktop shortcuts..."));
+                string startLink = Path.Combine(
+                    Environment.GetFolderPath(IsAdministrator() ? Environment.SpecialFolder.CommonPrograms : Environment.SpecialFolder.Programs),
                     "BootBox.lnk"
                 );
-                if (IsAdministrator())
-                {
-                    string commonStartLink = Path.Combine(
-                        Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms),
-                        "BootBox.lnk"
-                    );
-                    CreateShortcut(commonStartLink, mainExe, safeTargetDir, shortcutDesc);
-                    try { if (File.Exists(userStartLink)) File.Delete(userStartLink); }
-                    catch { }
-                }
-                else
-                {
-                    CreateShortcut(userStartLink, mainExe, safeTargetDir, shortcutDesc);
-                }
+                CreateShortcut(startLink, mainExe, safeTargetDir, shortcutDesc);
+                if (IsAdministrator()) BootBoxShared.UserShortcuts.DeleteFromStartMenu();
+                if (createDesktopShortcut) BootBoxShared.UserShortcuts.CopyToDesktop(startLink);
             }
 
             if (registerUninstaller)
             {
                 if (onProgress != null) onProgress(96, SetupLang.T("Windows 설치된 앱 목록에 등록하는 중...", "Registering in Windows Installed Apps..."));
                 RegisterInControlPanel(safeTargetDir, mainExe, uninstExe);
-
-                string legacyDir = GetLegacyPerUserInstallDirectory();
-                if (!safeTargetDir.Equals(legacyDir, StringComparison.OrdinalIgnoreCase) &&
-                    IsBootBoxInstalledAt(legacyDir))
-                {
-                    try
-                    {
-                        EnsureNotReparsePoint(legacyDir);
-                        StopRunningBootBoxProcesses(legacyDir);
-                        BootBoxShared.UserData.RemoveProgramFiles(legacyDir, false);
-                    }
-                    catch { }
-                }
             }
 
             if (onProgress != null) onProgress(100, SetupLang.T("BootBox 설치가 완료되었습니다.", "BootBox installation completed."));
@@ -1435,6 +1382,13 @@ namespace BootBoxSetup
                 throw new InvalidOperationException(SetupLang.T("유효하지 않은 제거 대상 경로입니다: ", "Invalid uninstall path: ") + targetDir);
             }
             EnsureNotReparsePoint(safeTargetDir);
+            // 실제 제거에만 적용. 다른 위치의 파일을 관리자 권한으로 지우면 폴더 연결(정션)에 속을 수 있다.
+            if (removeSystemEntries && IsAdministrator() && !BootBoxShared.ProtectedPaths.IsUnderProgramFiles(safeTargetDir))
+            {
+                throw new InvalidOperationException(SetupLang.T(
+                    "관리자 권한으로는 Program Files 안의 BootBox만 제거할 수 있습니다. 이 폴더는 직접 삭제해 주세요:\n",
+                    "With administrator rights, only a BootBox inside Program Files can be uninstalled. Delete this folder yourself:\n") + safeTargetDir);
+            }
 
             if (onProgress != null) onProgress(15, SetupLang.T("실행 중인 BootBox를 종료하는 중...", "Closing running BootBox instances..."));
             StopRunningBootBoxProcesses(safeTargetDir);
@@ -1442,25 +1396,7 @@ namespace BootBoxSetup
             if (removeSystemEntries)
             {
                 if (onProgress != null) onProgress(35, SetupLang.T("바탕화면 및 시작 메뉴 바로가기를 제거하는 중...", "Removing Desktop and Start Menu shortcuts..."));
-                try
-                {
-                    string desktopLink = Path.Combine(
-                        Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
-                        "BootBox.lnk"
-                    );
-                    if (File.Exists(desktopLink)) File.Delete(desktopLink);
-                }
-                catch { }
-
-                try
-                {
-                    string startMenuLink = Path.Combine(
-                        Environment.GetFolderPath(Environment.SpecialFolder.Programs),
-                        "BootBox.lnk"
-                    );
-                    if (File.Exists(startMenuLink)) File.Delete(startMenuLink);
-                }
-                catch { }
+                BootBoxShared.UserShortcuts.DeleteAll();
 
                 if (IsAdministrator())
                 {

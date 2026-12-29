@@ -15,7 +15,6 @@ namespace BootBoxShared
                 string full = Path.GetFullPath(dir).TrimEnd('\\');
                 string[] roots = new string[]
                 {
-                    Environment.GetEnvironmentVariable("ProgramW6432"),
                     Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
                     Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86)
                 };
